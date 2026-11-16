@@ -391,6 +391,26 @@ def _emea_groups_config():
                 "countries": ["Spain", "ES", "Portugal", "PT"],
             },
             {
+                "id": "emea-ukie",
+                "name": "UK & IE",
+                "zone_id": "emea",
+                "assignment_group_ids": ["ag-emea"],
+                "email_aliases": ["training-uk@redhat.com"],
+                "countries": ["Ireland", "IE", "United Kingdom", "UK", "GB"],
+            },
+            {
+                "id": "gls-cx-namer",
+                "name": "GLS Customer Experience - NAMER",
+                "zone_id": "na",
+                "assignment_group_ids": ["ag-namer"],
+            },
+            {
+                "id": "audit-na",
+                "name": "Audit - NA",
+                "zone_id": "na",
+                "assignment_group_ids": ["ag-namer"],
+            },
+            {
                 "id": "emea-france",
                 "name": "France",
                 "zone_id": "emea",
@@ -703,3 +723,49 @@ def test_lms_country_greece_moves_to_igc_assignment_group():
         )
     assert result is None
     update.assert_called_once_with("sys1", {"assignment_group": "ag-igc"})
+
+
+NAMER = "gls-cx-na-gls-cx-namer"
+
+
+def test_namer_does_not_move_ireland_ticket_to_emea():
+    """NAMER shares a sys_id with Audit-NA; that must not make it a mixed Country queue.
+
+    RHT0035391: LMS Country IE was moved NAMER → EMEA because NAMER was
+    wrongly treated as a mixed Assignment Group.
+    """
+    sa = _emea_assigner()
+    ticket = _cx_ticket(email="chaariadam@hotmail.com")
+    with patch.object(sa, "peek_shift") as mock_peek, \
+         patch.object(sa, "lookup_user_details", return_value=[{"country": "IE"}]), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-namer"), \
+         patch.object(sa, "update_ticket", return_value=True) as update, \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[NAMER], "Namer Person", team_key=NAMER
+        )
+    assert result is not None
+    assignee_name, commit_config = result
+    assert assignee_name == "Namer Person"
+    assert commit_config is sa.teams[NAMER]
+    mock_peek.assert_not_called()
+    for call in update.call_args_list:
+        assert call[0][1].get("assignment_group") != "ag-emea"
+
+
+def test_lms_country_ireland_dispatches_ukie_on_shift_pool():
+    sa = _emea_assigner()
+    ticket = _cx_ticket(email="learner@example.ie")
+    with patch.object(sa, "peek_shift", return_value="Adnan Mustajbasic") as mock_peek, \
+         patch.object(sa, "lookup_user_details", return_value=[{"country": "IE"}]), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-adnan"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[EMEA_MIXED], "Daniel Sherlock", team_key=EMEA_MIXED
+        )
+    assert result is not None
+    assignee_name, commit_config = result
+    assert assignee_name == "Adnan Mustajbasic"
+    assert commit_config is sa.teams["gls-cx-emea-emea-ukie"]
+    mock_peek.assert_called_once_with(sa.teams["gls-cx-emea-emea-ukie"])

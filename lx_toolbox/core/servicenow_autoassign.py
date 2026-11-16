@@ -285,8 +285,10 @@ class ServiceNowAutoAssign:
 
         Groups that carry a ``countries`` list map LMS Country strings (ISO2,
         English names, aliases) to that Sub-region. LMS Country routing runs
-        only on mixed Assignment Groups (a non-schedule-only team that shares
-        its sys_id with another GLS CX team).
+        only on mixed Assignment Groups: a non-schedule-only team that shares
+        its sys_id with a Sub-region that has a ``countries`` list. Sharing an
+        Assignment Group with audit/RHLS/TUA schedule blocks is not enough
+        (NAMER shares a sys_id with Audit-NA).
         """
         self._gls_cx_team_zone: Dict[str, str] = {}
         self._email_alias_to_team_key: Dict[str, str] = {}
@@ -352,15 +354,17 @@ class ServiceNowAutoAssign:
                 else:
                     self._country_to_team_key[norm] = team_key
 
+        country_dest_keys = set(self._country_to_team_key.values())
         gls_keys = [k for k in teams if k.startswith("gls-cx-")]
         for team_key in gls_keys:
             if team_key in self._schedule_only_team_keys:
                 continue
             ag = tuple(teams[team_key].assignment_group_id)
-            for other_key in gls_keys:
+            for other_key in country_dest_keys:
                 if other_key == team_key:
                     continue
-                if tuple(teams[other_key].assignment_group_id) == ag:
+                other = teams.get(other_key)
+                if other and tuple(other.assignment_group_id) == ag:
                     self._country_routing_team_keys.add(team_key)
                     break
 
