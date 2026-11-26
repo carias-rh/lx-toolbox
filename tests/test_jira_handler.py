@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
 
 from lx_toolbox.core.jira_handler import JiraHandler
@@ -158,6 +158,19 @@ class TestNamedPrefillFailures:
             with pytest.raises(RuntimeError, match="Summary field #summary-field") as caught:
                 handler.fill_summary("AU294: ch01s04 - yaml string syntax")
         assert "chrome://remote" not in str(caught.value)
+
+    def test_fill_summary_retries_when_the_field_goes_stale(self):
+        handler = JiraHandler.__new__(JiraHandler)
+        handler.driver = MagicMock()
+        stale = MagicMock()
+        stale.click.side_effect = StaleElementReferenceException(
+            "element is not attached to the page document"
+        )
+        fresh = MagicMock()
+        with patch("lx_toolbox.core.jira_handler.WebDriverWait") as wait_cls:
+            wait_cls.return_value.until.side_effect = [stale, fresh, fresh]
+            handler.fill_summary("AU294: ch01s04 - yaml string syntax")
+        fresh.send_keys.assert_any_call("AU294: ch01s04 - yaml string syntax")
 
     def test_activate_description_timeout_names_the_editor(self):
         handler = JiraHandler.__new__(JiraHandler)

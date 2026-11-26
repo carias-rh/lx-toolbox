@@ -15,7 +15,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 
 from ..utils.config_manager import ConfigManager
 from ..utils.helpers import step_logger
@@ -534,15 +534,36 @@ class JiraHandler:
             logging.getLogger(__name__).debug(f"Could not set work type to Bug: {e}")
 
     def fill_summary(self, summary: str) -> None:
-        field = self._wait_for(
-            10,
-            EC.element_to_be_clickable((By.ID, self.SUMMARY_FIELD_ID)),
-            f"Summary field #{self.SUMMARY_FIELD_ID} not clickable",
-        )
-        field.click()
-        field.send_keys(Keys.CONTROL, "a")
-        field.send_keys(Keys.DELETE)
-        field.send_keys(summary)
+        """Type the Defect Summary. Re-find the field when Jira remounts it.
+
+        Changing work type to Bug (and focusing the textarea) rebuilds the
+        create dialog. Click-then-type on a cached node raises
+        StaleElementReferenceException.
+        """
+        last_error = None
+        for _ in range(3):
+            try:
+                field = self._wait_for(
+                    10,
+                    EC.element_to_be_clickable((By.ID, self.SUMMARY_FIELD_ID)),
+                    f"Summary field #{self.SUMMARY_FIELD_ID} not clickable",
+                )
+                field.click()
+                field = self._wait_for(
+                    10,
+                    EC.element_to_be_clickable((By.ID, self.SUMMARY_FIELD_ID)),
+                    f"Summary field #{self.SUMMARY_FIELD_ID} not clickable",
+                )
+                field.send_keys(Keys.CONTROL, "a")
+                field.send_keys(Keys.DELETE)
+                field.send_keys(summary)
+                return
+            except StaleElementReferenceException as e:
+                last_error = e
+        raise RuntimeError(
+            f"Summary field #{self.SUMMARY_FIELD_ID} went stale "
+            f"({self.format_webdriver_error(last_error)})"
+        ) from last_error
 
     @staticmethod
     def _visible_description_renderer(driver):
