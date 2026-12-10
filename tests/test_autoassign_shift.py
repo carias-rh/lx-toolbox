@@ -163,6 +163,7 @@ def _cx_assigner():
     sa._gls_cx_team_zone = {}
     sa._email_alias_to_team_key = {}
     sa._schedule_only_team_keys = set()
+    sa._subject_country_routing = {}
 
     sa.teams["gls-cx-apac-anz"] = TeamConfig(
         team_name="GLS CX - ANZ",
@@ -769,3 +770,452 @@ def test_lms_country_ireland_dispatches_ukie_on_shift_pool():
     assert assignee_name == "Adnan Mustajbasic"
     assert commit_config is sa.teams["gls-cx-emea-emea-ukie"]
     mock_peek.assert_called_once_with(sa.teams["gls-cx-emea-emea-ukie"])
+
+
+# ---------------------------------------------------------------------------
+# Feature 5 — Offering Request Subject Country routing (ADR 0005 / issue #36)
+# ---------------------------------------------------------------------------
+
+BLR_AG = "ag-blr"
+BLR = "gls-cx-apac-gls-cx-int-apac-blr"
+OFFERING_JAPAN = "gls-cx-apac-offering-japan"
+OFFERING_GC = "gls-cx-apac-offering-greater-china"
+OFFERING_KOREA = "gls-cx-apac-offering-korea"
+
+
+def _blr_groups_config():
+    return json.dumps({
+        "zones": [{"id": "apac", "name": "APAC"}],
+        "groups": [
+            {
+                "id": "gls-cx-int-apac-blr",
+                "name": "GLS CX Internal - APAC Bangalore",
+                "zone_id": "apac",
+                "assignment_group_ids": [BLR_AG],
+                "subject_country_routing": {
+                    "match_phrase": "offering creation request",
+                    "routes": [
+                        {
+                            "countries": ["japan", "jp", "jpn"],
+                            "schedule_group": "offering-japan",
+                        },
+                        {
+                            "countries": [
+                                "hong kong", "hk", "hongkong", "taiwan", "tw",
+                                "china", "cn", "mainland china", "prc",
+                            ],
+                            "schedule_group": "offering-greater-china",
+                        },
+                        {
+                            "countries": ["korea", "kr", "south korea", "republic of korea"],
+                            "schedule_group": "offering-korea",
+                        },
+                    ],
+                },
+            },
+            {
+                "id": "offering-japan",
+                "name": "Offering - Japan",
+                "zone_id": "apac",
+                "assignment_group_ids": [BLR_AG],
+            },
+            {
+                "id": "offering-greater-china",
+                "name": "Offering - Greater China",
+                "zone_id": "apac",
+                "assignment_group_ids": [BLR_AG],
+            },
+            {
+                "id": "offering-korea",
+                "name": "Offering - Korea",
+                "zone_id": "apac",
+                "assignment_group_ids": [BLR_AG],
+            },
+            {
+                "id": "japan",
+                "name": "Japan GLS Support",
+                "zone_id": "apac",
+                "assignment_group_ids": ["ag-japan"],
+                "email_aliases": ["training-jp@redhat.com"],
+            },
+            {
+                "id": "tua-apac",
+                "name": "TUA - APAC",
+                "zone_id": "apac",
+                "assignment_group_ids": [BLR_AG],
+            },
+            {
+                "id": "blr-lms-dummy",
+                "name": "BLR LMS Dummy",
+                "zone_id": "apac",
+                "assignment_group_ids": [BLR_AG],
+                "email_aliases": ["training-dummy@redhat.com"],
+                "countries": ["Spain", "ES"],
+            },
+        ],
+    })
+
+
+def _blr_config():
+    config = MagicMock()
+    groups = _blr_groups_config()
+
+    def get(section, key):
+        return {
+            ("ServiceNow", "SNOW_INSTANCE_URL"): "https://example.service-now.com",
+            ("ServiceNow", "SNOW_API_USER"): "user",
+            ("ServiceNow", "SNOW_API_PASSWORD"): "pass",
+            ("SNOW", "GROUPS_CONFIG"): groups,
+            ("FRONTEND", "OPENSHIFT_ROUTE"): "http://cx-frontend",
+        }.get((section, key), "")
+
+    config.get.side_effect = get
+    return config
+
+
+def _blr_assigner():
+    return ServiceNowAutoAssign(_blr_config())
+
+
+def test_offering_schedule_blocks_are_schedule_only():
+    sa = _blr_assigner()
+    for key in (OFFERING_JAPAN, OFFERING_GC, OFFERING_KOREA):
+        assert key in sa._schedule_only_team_keys
+    resolved = sa._resolve_team_keys("gls-cx-apac")
+    assert BLR in resolved
+    assert OFFERING_JAPAN not in resolved
+    assert OFFERING_GC not in resolved
+    assert OFFERING_KOREA not in resolved
+
+
+def test_offering_request_canonical_japan_routes_to_japan_specialist():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Subject Line Offering Creation Request: Japan")
+    japan_block = sa.teams[OFFERING_JAPAN]
+
+    def peek(cfg):
+        if cfg is japan_block:
+            return "Sayuri Tanioka"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek) as mock_peek, \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-sayuri"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assignee_name, commit_config = result
+    assert assignee_name == "Sayuri Tanioka"
+    assert commit_config is None
+    mock_peek.assert_called_once_with(japan_block)
+
+
+def test_offering_request_cn_prefix_routes_to_greater_china():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("CN Offering Creation Request Sheet")
+    gc_block = sa.teams[OFFERING_GC]
+
+    def peek(cfg):
+        if cfg is gc_block:
+            return "Lingling Yang"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-lingling"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assignee_name, commit_config = result
+    assert assignee_name == "Lingling Yang"
+    assert commit_config is None
+
+
+def test_offering_request_taiwan_routes_to_greater_china():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Taiwan")
+    gc_block = sa.teams[OFFERING_GC]
+
+    def peek(cfg):
+        if cfg is gc_block:
+            return "Lingling Yang"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-lingling"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assert result[0] == "Lingling Yang"
+    assert result[1] is None
+
+
+def test_offering_request_korea_routes_to_korea_specialist():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Korea")
+    korea_block = sa.teams[OFFERING_KOREA]
+
+    def peek(cfg):
+        if cfg is korea_block:
+            return "Jennifer Jin"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-jennifer"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assert result[0] == "Jennifer Jin"
+    assert result[1] is None
+
+
+def test_offering_request_country_code_inside_word_does_not_match():
+    sa = _blr_assigner()
+    for short_desc in (
+        "Offering Creation Request: Japanese",
+        "SCN Offering Creation Request Sheet",
+    ):
+        ticket = _cx_ticket(short_desc)
+        with patch.object(sa, "peek_shift") as mock_peek, \
+             patch.object(sa, "lookup_user_sys_id", return_value="sys-blr"), \
+             patch.object(sa, "update_ticket", return_value=True), \
+             patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+            result = sa.process_gls_cx_ticket(
+                ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+            )
+        assert result is not None, short_desc
+        assignee_name, commit_config = result
+        assert assignee_name == "Bangalore Person", short_desc
+        assert commit_config is sa.teams[BLR], short_desc
+        mock_peek.assert_not_called()
+
+
+def test_offering_request_off_shift_stays_unassigned_no_pool_fallback():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Taiwan")
+    gc_block = sa.teams[OFFERING_GC]
+
+    def peek(cfg):
+        if cfg is gc_block:
+            return "None"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek) as mock_peek, \
+         patch.object(sa, "lookup_user_sys_id") as lookup_user, \
+         patch.object(sa, "update_ticket") as update:
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is None
+    lookup_user.assert_not_called()
+    update.assert_not_called()
+    mock_peek.assert_called_once_with(gc_block)
+
+
+def test_offering_request_unmapped_country_falls_through_to_bangalore_pool():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: India")
+    with patch.object(sa, "peek_shift") as mock_peek, \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-blr"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assignee_name, commit_config = result
+    assert assignee_name == "Bangalore Person"
+    assert commit_config is sa.teams[BLR]
+    mock_peek.assert_not_called()
+
+
+def test_offering_request_without_country_falls_through_to_bangalore_pool():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request")
+    with patch.object(sa, "peek_shift") as mock_peek, \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-blr"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assert result[0] == "Bangalore Person"
+    assert result[1] is sa.teams[BLR]
+    mock_peek.assert_not_called()
+
+
+def test_offering_request_posts_ack_routing_work_note_skips_lms_note():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Taiwan", email="learner@example.com")
+    gc_block = sa.teams[OFFERING_GC]
+
+    def peek(cfg):
+        if cfg is gc_block:
+            return "Lingling Yang"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-lingling"), \
+         patch.object(sa, "lookup_user_details",
+                      return_value=[{"fullName": "Ada Learner", "country": "TW"}]), \
+         patch.object(sa, "update_ticket", return_value=True) as update, \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assert result[0] == "Lingling Yang"
+    assert len(update.call_args_list) == 2
+    ack_updates = update.call_args_list[0][0][1]
+    assert "Thanks for contacting Red Hat Customer Experience team." in ack_updates["comments"]
+    assert ack_updates.get("assignment_group") == BLR_AG
+    assert "state" not in ack_updates
+    work_note = ack_updates["work_notes"]
+    assert work_note == (
+        "Routed to Lingling Yang — Offering Request, Subject Country: Taiwan"
+    )
+    assert "[LMS Lookup Results]" not in work_note
+    assign_updates = update.call_args_list[1][0][1]
+    assert assign_updates == {"assigned_to": "sys-lingling"}
+
+
+def test_tua_takes_priority_over_offering_request():
+    sa = _blr_assigner()
+    ticket = _cx_ticket(
+        "Akshit Kapoor mentioned you in Pending TUAs - Offering Creation Request: Japan"
+    )
+    tua_block = sa.teams["gls-cx-apac-tua-apac"]
+    japan_block = sa.teams[OFFERING_JAPAN]
+
+    def peek(cfg):
+        if cfg is tua_block:
+            return "TUA Person"
+        if cfg is japan_block:
+            return "Sayuri Tanioka"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek) as mock_peek, \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-tua"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assignee_name, commit_config = result
+    assert assignee_name == "TUA Person"
+    assert commit_config is tua_block
+    peeked = [call[0][0] for call in mock_peek.call_args_list]
+    assert tua_block in peeked
+    assert japan_block not in peeked
+
+
+def test_offering_request_does_not_run_email_alias_after_match():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Japan")
+    ticket["description"] = "Received from: training-jp@redhat.com"
+    japan_block = sa.teams[OFFERING_JAPAN]
+    japan_alias = sa.teams["gls-cx-apac-japan"]
+
+    def peek(cfg):
+        if cfg is japan_block:
+            return "Sayuri Tanioka"
+        if cfg is japan_alias:
+            return "Japan Alias Person"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek) as mock_peek, \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-sayuri"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assert result[0] == "Sayuri Tanioka"
+    assert result[1] is None
+    peeked = [call[0][0] for call in mock_peek.call_args_list]
+    assert japan_block in peeked
+    assert japan_alias not in peeked
+
+
+def test_offering_request_does_not_run_lms_country_after_match():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Taiwan", email="learner@example.es")
+    gc_block = sa.teams[OFFERING_GC]
+    lms_dummy = sa.teams["gls-cx-apac-blr-lms-dummy"]
+
+    def peek(cfg):
+        if cfg is gc_block:
+            return "Lingling Yang"
+        if cfg is lms_dummy:
+            return "LMS Dummy Person"
+        return "Bangalore Person"
+
+    with patch.object(sa, "peek_shift", side_effect=peek) as mock_peek, \
+         patch.object(sa, "lookup_user_details", return_value=[{"country": "ES"}]), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-lingling"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        result = sa.process_gls_cx_ticket(
+            ticket, sa.teams[BLR], "Bangalore Person", team_key=BLR
+        )
+    assert result is not None
+    assert result[0] == "Lingling Yang"
+    assert result[1] is None
+    peeked = [call[0][0] for call in mock_peek.call_args_list]
+    assert gc_block in peeked
+    assert lms_dummy not in peeked
+
+
+def test_offering_request_empty_bangalore_pool_still_assigns_via_own_block():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Offering Creation Request: Taiwan")
+    gc_block = sa.teams[OFFERING_GC]
+
+    def peek(cfg):
+        if cfg is gc_block:
+            return "Lingling Yang"
+        return "None"
+
+    with patch.object(sa, "get_unassigned_tickets", return_value=[ticket]), \
+         patch.object(sa, "peek_shift", side_effect=peek), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-lingling"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch.object(sa, "commit_shift") as commit, \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        stats = sa.run_auto_assignment(BLR)
+    assert stats["assigned"] == 1
+    commit.assert_not_called()
+
+
+def test_offering_request_on_shift_does_not_commit_round_robin():
+    sa = _blr_assigner()
+    ticket = _cx_ticket("Subject Line Offering Creation Request: Japan")
+    japan_block = sa.teams[OFFERING_JAPAN]
+
+    def peek(cfg):
+        if cfg is japan_block:
+            return "Sayuri Tanioka"
+        return "Bangalore Person"
+
+    with patch.object(sa, "get_unassigned_tickets", return_value=[ticket]), \
+         patch.object(sa, "peek_shift", side_effect=peek), \
+         patch.object(sa, "lookup_user_sys_id", return_value="sys-sayuri"), \
+         patch.object(sa, "update_ticket", return_value=True), \
+         patch.object(sa, "commit_shift") as commit, \
+         patch("lx_toolbox.core.servicenow_autoassign.time.sleep"):
+        stats = sa.run_auto_assignment(BLR)
+    assert stats["assigned"] == 1
+    commit.assert_not_called()

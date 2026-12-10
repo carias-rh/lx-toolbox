@@ -21,8 +21,16 @@ _Avoid_: Operator, support agent
 ### Tickets
 
 **Ticket**:
-A ServiceNow work item. Auto-Assign dispatches Tickets across teams. Feedback and Support Request are kinds of Ticket. CX Tickets have no separate kind name.
+A ServiceNow work item. Auto-Assign dispatches Tickets across teams. Feedback and Support Request are kinds of Ticket. Offering Request is the only named kind of CX Ticket.
 _Avoid_: case, incident (as the generic)
+
+**Offering Request**:
+A CX Ticket whose short description follows the "Offering Creation Request: {Subject Country}" form. Routed to the Subject Country's specialist.
+_Avoid_: offering ticket, subject line request
+
+**Subject Country**:
+The country named in an Offering Request's short description, by name or code. Never the LMS record's country.
+_Avoid_: Country (bare), LMS Country
 
 **Feedback**:
 A Ticket submitted by a Learner reporting a problem or observation about a course. Processed by the LX team (T2) only.
@@ -236,7 +244,8 @@ _Avoid_: Country (bare), region, using LMS Country for the training-* queue
 - Whether a Learner Follow-up is a Resolution Follow-up is judged from the latest Learner Follow-up, not from earlier ones. An older "it is fixed" does not override a newer report that the problem is back.
 - A latest Learner Follow-up that both resolves the original report and raises a new problem is not a Resolution Follow-up; investigate the remaining claim.
 - The Shift frontend is the source of truth for who is next in Round-Robin; Auto-Assign does not keep that name across cycles.
-- GLS CX routing checks are evaluated in priority order; the first match wins: Subject-based routing (e.g. "Audit Request received", "New RHLS Course Entitlement", "mentioned you in Pending TUAs"), then Email Alias, then LMS Country → Sub-region, then the mixed Assignment Group's On-Shift Pool. If nobody is on Shift for a matched Subject-based, Email Alias, or LMS Country Sub-region, the Ticket stays unassigned until that Sub-region has someone on Shift — it does not fall back to the mixed On-Shift Pool. Missing, unmapped, or unusable LMS Country (blank, `@redhat.com` sender, or no Sub-region mapping) does not skip: the Ticket stays on the mixed On-Shift Pool.
+- GLS CX routing checks are evaluated in priority order; the first match wins: Subject-based routing (e.g. "Audit Request received", "New RHLS Course Entitlement", "mentioned you in Pending TUAs", "Offering Creation Request"), then Email Alias, then LMS Country → Sub-region, then the mixed Assignment Group's On-Shift Pool. If nobody is on Shift for a matched Subject-based, Email Alias, or LMS Country Sub-region, the Ticket stays unassigned until that Sub-region has someone on Shift — it does not fall back to the mixed On-Shift Pool. Missing, unmapped, or unusable LMS Country (blank, `@redhat.com` sender, or no Sub-region mapping) does not skip: the Ticket stays on the mixed On-Shift Pool.
+- An Offering Request in GLS CX Internal - APAC Bangalore is assigned in place to the Subject Country's specialist when she is on Shift; when she is not, the Ticket stays unassigned — it never falls back to the mixed On-Shift Pool and never consumes a Round-Robin turn. An unmapped or missing Subject Country stays on the mixed On-Shift Pool. No further Email Alias or LMS Country routing runs after this assignment.
 - LMS Country routing runs only on the mixed Assignment Group of a Zone (GLS Customer Experience - EMEA today). Sub-regions that already own their own Assignment Group do not Country-reroute.
 - If LMS Country selects a Sub-region that owns a different Assignment Group than the Ticket's current one, Auto-Assign moves the Ticket there and stops: no ACK, no assignee, no Round-Robin turn on the source On-Shift Pool. The destination Assignment Group's Auto-Assign dispatches it. If the Sub-region shares the current Assignment Group, Auto-Assign dispatches from that Sub-region's On-Shift Pool in the same cycle.
 - Round-Robin follows engineers by name, not by position in the On-Shift Pool. If the pool changes, the next turn is the next name still in the pool after the last engineer who received work, wrapping to the start if needed.

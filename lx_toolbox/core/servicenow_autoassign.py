@@ -274,9 +274,9 @@ class ServiceNowAutoAssign:
           ]
         }
 
-        Groups whose id starts with ``audit-`` are schedule-only groups used
-        to route "Audit Request received" tickets to a zone-specific subset
-        of contacts with their own priority order.
+        Groups whose id starts with ``audit-``, ``rhls-entitlement-``,
+        ``tua-``, or ``offering-`` are schedule-only groups used to route
+        subject-based tickets to a dedicated shift block.
 
         Groups that carry an ``email_aliases`` list are schedule-only groups
         used to route tickets whose description contains one of those aliases
@@ -287,8 +287,11 @@ class ServiceNowAutoAssign:
         English names, aliases) to that Sub-region. LMS Country routing runs
         only on mixed Assignment Groups: a non-schedule-only team that shares
         its sys_id with a Sub-region that has a ``countries`` list. Sharing an
-        Assignment Group with audit/RHLS/TUA schedule blocks is not enough
-        (NAMER shares a sys_id with Audit-NA).
+        Assignment Group with audit/RHLS/TUA/offering schedule blocks is not
+        enough (NAMER shares a sys_id with Audit-NA).
+
+        A group may carry ``subject_country_routing`` (match phrase + country
+        alias → schedule block). That is a different signal from ``countries``.
         """
         self._gls_cx_team_zone: Dict[str, str] = {}
         self._email_alias_to_team_key: Dict[str, str] = {}
@@ -296,6 +299,7 @@ class ServiceNowAutoAssign:
         self._country_to_team_key: Dict[str, str] = {}
         self._country_routing_team_keys: set = set()
         self._ambiguous_countries: set = set()
+        self._subject_country_routing: Dict[str, Dict[str, Any]] = {}
 
         raw = self.config.get("SNOW", "GROUPS_CONFIG") or ""
         if not raw:
@@ -337,8 +341,36 @@ class ServiceNowAutoAssign:
                     self._email_alias_to_team_key[alias.strip().lower()] = team_key
                 self._schedule_only_team_keys.add(team_key)
 
-            if slug.startswith(("audit-", "rhls-entitlement-", "tua-")):
+            if slug.startswith(("audit-", "rhls-entitlement-", "tua-", "offering-")):
                 self._schedule_only_team_keys.add(team_key)
+
+            routing = group.get("subject_country_routing")
+            if routing:
+                match_phrase = _normalize_country(routing.get("match_phrase") or "")
+                alias_to_block: Dict[str, str] = {}
+                ambiguous_aliases: set = set()
+                for route in routing.get("routes") or []:
+                    block = (route.get("schedule_group") or "").strip()
+                    if not block:
+                        continue
+                    for raw_alias in route.get("countries") or []:
+                        alias = _normalize_country(str(raw_alias))
+                        if not alias or alias in ambiguous_aliases:
+                            continue
+                        existing = alias_to_block.get(alias)
+                        if existing and existing != block:
+                            logger.warning(
+                                f"Subject Country alias '{raw_alias}' maps to both "
+                                f"{existing} and {block}; leaving unmapped"
+                            )
+                            ambiguous_aliases.add(alias)
+                            del alias_to_block[alias]
+                        else:
+                            alias_to_block[alias] = block
+                self._subject_country_routing[team_key] = {
+                    "match_phrase": match_phrase,
+                    "alias_to_block": alias_to_block,
+                }
 
             for raw_country in group.get("countries") or []:
                 norm = _normalize_country(str(raw_country))
@@ -997,13 +1029,18 @@ class ServiceNowAutoAssign:
         1. **Audit** – short_description contains "Audit Request received" →
            assignee comes from the zone-level ``audit-<zone>`` schedule.
         2. **RHLS entitlement** / **TUA** – subject patterns → zone schedule.
-        3. **Email alias** – description contains a known
+        3. **Offering Request** – short_description contains the configured
+           match phrase and a Subject Country token → peek the Subject
+           Country specialist's schedule block; assign in place with no
+           Round-Robin commit. Unmapped / missing Subject Country falls
+           through.
+        4. **Email alias** – description contains a known
            ``training-*@redhat.com`` alias → assignee comes from the
            matching sub-region schedule.
-        4. **LMS Country** – on mixed Assignment Groups, first LMS record's
+        5. **LMS Country** – on mixed Assignment Groups, first LMS record's
            country selects a Sub-region (same group: peek that pool; different
            group: move and stop).
-        5. **Standard** – use the pre-resolved *assignee_name* from the
+        6. **Standard** – use the pre-resolved *assignee_name* from the
            group's own schedule.
 
         When a special-routing match is found but nobody is on shift for
@@ -1015,6 +1052,8 @@ class ServiceNowAutoAssign:
             short_desc = ticket.get('short_description', '')
 
             commit_config = team_config
+            skip_lms_work_note = False
+            routing_work_note = ""
             if 'Audit Request received' in short_desc and team_key:
                 audit_assignee = self._resolve_audit_assignee(team_key)
                 if audit_assignee and audit_assignee != "None":
@@ -1055,8 +1094,32 @@ class ServiceNowAutoAssign:
                     return None
 
             elif team_key:
+                offering_route = (
+                    self._resolve_offering_route(short_desc, team_key)
+                    if team_key in self._subject_country_routing
+                    else None
+                )
+                if offering_route == "skip":
+                    logger.debug(
+                        f"Offering Request {ticket.get('number')} – specialist off shift, skipping"
+                    )
+                    return None
+                offering_matched = isinstance(offering_route, tuple)
+                if offering_matched:
+                    assignee_name, offering_country = offering_route
+                    commit_config = None
+                    skip_lms_work_note = True
+                    routing_work_note = (
+                        f"Routed to {assignee_name} — Offering Request, "
+                        f"Subject Country: {offering_country}"
+                    )
+                    logger.info(
+                        f"Offering Request {ticket.get('number')} routed to {assignee_name} "
+                        f"(Subject Country: {offering_country})"
+                    )
+
                 matched_alias = None
-                if self._email_alias_to_team_key:
+                if not offering_matched and self._email_alias_to_team_key:
                     description = ticket.get('description', '')
                     alias_assignee, matched_alias = self._resolve_email_alias_assignee(description)
                     if matched_alias:
@@ -1069,7 +1132,7 @@ class ServiceNowAutoAssign:
                         else:
                             logger.debug(f"Ticket {ticket.get('number')} matched alias '{matched_alias}' but no one on sub-region shift, skipping")
                             return None
-                if not matched_alias and team_key in self._country_routing_team_keys:
+                if not offering_matched and not matched_alias and team_key in self._country_routing_team_keys:
                     country_result = self._route_by_lms_country(ticket, team_key)
                     if country_result in ("skip", "moved"):
                         return None
@@ -1114,7 +1177,10 @@ class ServiceNowAutoAssign:
             updates = {}
             if customer_name:
                 updates['contact_source'] = customer_name
-            if lms_work_note:
+            if skip_lms_work_note:
+                if routing_work_note:
+                    updates['work_notes'] = routing_work_note
+            elif lms_work_note:
                 updates['work_notes'] = lms_work_note
             primary_group_id = team_config.get_primary_assignment_group_id()
             if primary_group_id:
@@ -1319,6 +1385,50 @@ class ServiceNowAutoAssign:
 
         return self.peek_shift(schedule_config)
 
+    def _resolve_offering_route(self, short_description: str, team_key: str):
+        """Match an Offering Request's Subject Country and peek its specialist block.
+
+        Returns ``(assignee_name, subject_country)`` when the specialist is on
+        Shift; ``"skip"`` when the Subject Country mapped but the block is
+        empty/missing; ``None`` when this is not an Offering Request or the
+        Subject Country is unmapped/missing (fall through).
+        """
+        routing = self._subject_country_routing.get(team_key)
+        if not routing:
+            return None
+        match_phrase = routing.get("match_phrase") or ""
+        normalized = _normalize_country(short_description)
+        if not match_phrase or match_phrase not in normalized:
+            return None
+
+        best = None
+        for alias, block in (routing.get("alias_to_block") or {}).items():
+            pattern = r"\b" + re.escape(alias) + r"\b"
+            for match in re.finditer(pattern, normalized):
+                candidate = (match.start(), -len(alias), alias, block)
+                if best is None or candidate < best:
+                    best = candidate
+        if best is None:
+            return None
+
+        alias, block = best[2], best[3]
+        zone_id = self._gls_cx_team_zone.get(team_key)
+        schedule_key = f"gls-cx-{zone_id}-{block}" if zone_id else f"gls-cx-{block}"
+        schedule_config = self.teams.get(schedule_key)
+        if not schedule_config:
+            logger.warning(
+                f"No Offering Request schedule block '{block}' found "
+                f"(expected key: {schedule_key})"
+            )
+            return "skip"
+
+        assignee = self.peek_shift(schedule_config)
+        if not assignee or assignee == "None":
+            return "skip"
+
+        display = alias.upper() if len(alias) <= 3 and " " not in alias else alias.title()
+        return assignee, display
+
     def _resolve_audit_assignee(self, team_key: str) -> Optional[str]:
         """Find the audit-eligible person currently on shift for the zone of the given team.
 
@@ -1473,7 +1583,12 @@ class ServiceNowAutoAssign:
                         is_audit = 'Audit Request received' in short_desc
                         is_alias = any(a in desc for a in self._email_alias_to_team_key)
                         country_routing = team_key in self._country_routing_team_keys
-                        if not is_audit and not is_alias and not country_routing:
+                        routing = self._subject_country_routing.get(team_key) or {}
+                        phrase = routing.get("match_phrase") or ""
+                        is_offering = bool(
+                            phrase and phrase in _normalize_country(short_desc)
+                        )
+                        if not is_audit and not is_alias and not country_routing and not is_offering:
                             stats["skipped"] += 1
                             continue
                     cx_result = self.process_gls_cx_ticket(ticket, team_config, assignee_name, team_key=team_key)
@@ -1510,9 +1625,10 @@ class ServiceNowAutoAssign:
                         logger.info(f"[{tname}] Assigned ticket {ticket['number']} to {committed_name}")
                     if use_peek_commit:
                         commit_config = cx_commit_config if "gls-cx" in team_key else team_config
-                        next_name = self.commit_shift(commit_config, committed_name)
-                        if commit_config is team_config and next_name and next_name != "None":
-                            assignee_name = next_name
+                        if commit_config is not None:
+                            next_name = self.commit_shift(commit_config, committed_name)
+                            if commit_config is team_config and next_name and next_name != "None":
+                                assignee_name = next_name
                 else:
                     stats["errors"] += 1
 
