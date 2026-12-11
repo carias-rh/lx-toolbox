@@ -21,6 +21,15 @@ from .lab_manager import LabManager
 from .jira_handler import JiraHandler
 from .servicenow_handler import ServiceNowHandler
 from .servicenow_api import ServiceNowAPIClient, ServiceNowAPIError
+from .feedback_issue import (
+    FEEDBACK_ISSUE_G_FORM_FIELD,
+    FEEDBACK_ISSUE_SELECT_ID,
+    applies_feedback_issue,
+    feedback_issue_is_replaceable,
+    feedback_issue_llm_instruction,
+    format_feedback_issue_work_note,
+    normalize_feedback_issue,
+)
 
 
 class SnowAIProcessor:
@@ -867,6 +876,7 @@ class SnowAIProcessor:
         parsed["reply_mode"] = mode
         if "jira_title" in parsed:
             parsed["jira_title"] = cls._sanitize_jira_title(parsed.get("jira_title") or "")
+        parsed["feedback_issue"] = normalize_feedback_issue(parsed.get("feedback_issue"))
         return parsed
 
     # Tokens that indicate the feedback is NOT a First Boot / cluster warm-up issue.
@@ -906,6 +916,7 @@ class SnowAIProcessor:
         # jira_description is kept regardless of reply_mode (ADR-0003).
         if "jira_title" in parsed:
             parsed["jira_title"] = cls._sanitize_jira_title(parsed.get("jira_title") or "")
+        parsed["feedback_issue"] = normalize_feedback_issue(parsed.get("feedback_issue"))
         return parsed
 
     @staticmethod
@@ -1943,7 +1954,8 @@ For example:
             "\n        \"summary\": \"a short/medium summary of the 'analysis' field\"," +
             "\n        \"reply_mode\": \"one of: confirm_defect (real defect found), teach (learner confusion — explain the concept), ask_more (not enough info), lab_pending (lab still initialising), explain_expected (expected behaviour), acknowledge_resolved (latest Learner Follow-up is a Resolution Follow-up), acknowledge_suggestion (improvement idea or praise — not a defect report)\"," +
             "\n        \"jira_description\": \"" + self._DEFECT_DESCRIPTION_INSTRUCTION + "\"," +
-            "\n        \"jira_title\": \"short failure name — words separated by spaces only, no underscores, dashes, or special chars, all lowercase. Must NOT contain a course code (e.g. do380, rh124), course ID (e.g. do380-4.18), or section identifier (e.g. ch02s06, 4.1, section 4).\"\n        }"
+            "\n        \"jira_title\": \"short failure name — words separated by spaces only, no underscores, dashes, or special chars, all lowercase. Must NOT contain a course code (e.g. do380, rh124), course ID (e.g. do380-4.18), or section identifier (e.g. ch02s06, 4.1, section 4).\"," +
+            "\n        \"feedback_issue\": \"exact ServiceNow Issue option value including _ccrses, e.g. Quiz function issue_ccrses\"\n        }"
         )
 
         prompt_text = f"""
@@ -1964,6 +1976,8 @@ For example:
         If the text is clearly a Suggestion, set reply_mode to acknowledge_suggestion, is_valid_issue false, and write jira_title as a short enhancement name and jira_description as an impersonal statement of the requested change (or of the praise).
         IMPORTANT: If the student's complaint involves files, directories, paths, or scripts that exist on the lab VM filesystem (not just in the guide text), you cannot confirm the issue from the guide alone. The lab start command may create or prepare files dynamically. In this case, explicitly state in your analysis that lab verification is required to confirm the claim, and do NOT present the student's suggested alternative as a confirmed fix.
         Remove from the response in the JSON any reference to titles or headings, as I already have that information.
+
+        {feedback_issue_llm_instruction(focus="content")}
 
         Return your analysis in exactly the following JSON example format without any extra text. Note that the description of what to put in each field is in every value of the JSON example:
         <json_example>
@@ -1989,7 +2003,8 @@ For example:
             '"summary": "a short summary of your analysis", '
             '"reply_mode": "one of: confirm_defect, explain_expected, ask_more, lab_pending, acknowledge_resolved", '
             '"jira_description": "' + self._DEFECT_DESCRIPTION_INSTRUCTION + '", '
-            '"jira_title": "short failure name — words separated by spaces only, no underscores or special chars, all lowercase. No course code, course ID, or section identifiers."}'
+            '"jira_title": "short failure name — words separated by spaces only, no underscores or special chars, all lowercase. No course code, course ID, or section identifiers.", '
+            '"feedback_issue": "exact ServiceNow Issue option value including _ccrses, e.g. Lab script not working_ccrses"}'
         )
         prompt_text = f"""
         You are an expert in Red Hat Training lab environments.
@@ -2001,6 +2016,8 @@ For example:
         </student_feedback>
 
         {self._defect_description_wording_block(snow_info)}
+
+        {feedback_issue_llm_instruction(focus="environment")}
 
         Return your analysis in exactly the following JSON format without any extra text:
         {json_example}
@@ -2037,7 +2054,8 @@ For example:
             '"summary": "short summary of the issue", '
             '"reply_mode": "one of: confirm_defect (real video defect), ask_more (not enough info), explain_expected (videos not yet produced), acknowledge_resolved (latest Learner Follow-up is a Resolution Follow-up), acknowledge_suggestion (please add a video or praise — not a defect report)", '
             '"jira_description": "' + self._DEFECT_DESCRIPTION_INSTRUCTION + '", '
-            '"jira_title": "short failure name — words separated by spaces only, no underscores or special chars, all lowercase. No course code, course ID, or section identifiers."}'
+            '"jira_title": "short failure name — words separated by spaces only, no underscores or special chars, all lowercase. No course code, course ID, or section identifiers.", '
+            '"feedback_issue": "exact ServiceNow Issue option value including _ccrses, e.g. Video missing/incorrect_ccrses"}'
         )
         
         prompt_text = f"""
@@ -2066,6 +2084,9 @@ For example:
         Determine if a Jira ticket needs to be created:
         - If videos are not available (video player not present) AND the student is asking where videos are, this is "videos_not_ready" - NO Jira needed
         - If videos ARE available but there's a content, subtitle, or technical issue - Jira IS needed
+
+        {feedback_issue_llm_instruction(focus="video")}
+        video_issue_type is an internal type; feedback_issue is the ServiceNow Issue dropdown value. Set both.
         
         Return your analysis in exactly the following JSON format without any extra text:
         {json_example}
@@ -2078,6 +2099,7 @@ For example:
         - suggested_correction: what needs to be fixed (empty if videos_not_ready)
         - summary: short summary of the analysis
         - jira_title: short failure name — words separated by spaces only, no underscores or special chars, all lowercase. No course code, course ID, or section identifiers (e.g. do380, rh124-9.3, ch02s06, 4.1).
+        - feedback_issue: exact ServiceNow Issue option value including the _ccrses suffix.
         
         Do not include any explanations, xml or markdown formatting outside the JSON object.
         {self._json_output_rules()}
@@ -2435,16 +2457,21 @@ For example:
             learner_language = classification_data.get("language", "en")
             summary = self._clean_llm_text(analysis_response_json.get("summary", "No summary available"))
             analysis_text = self._clean_llm_text(analysis_response_json.get("analysis", ""))
+            feedback_issue_note = self._apply_feedback_issue_on_form(
+                classification_data, analysis_response_json
+            )
             # Only include translated feedback when the Learner wrote in a non-English language
             if learner_language.startswith("en"):
                 work_note = (
-                    f"Summary:\n{summary}\n\n"
+                    (f"{feedback_issue_note}\n\n" if feedback_issue_note else "")
+                    + f"Summary:\n{summary}\n\n"
                     f"LLM Analysis:\n{analysis_text}\n"
                 )
             else:
                 translated_feedback = classification_data.get("translated_student_feedback", snow_info.get("Description", ""))
                 work_note = (
-                    f"Translated feedback:\n{translated_feedback}\n\n"
+                    (f"{feedback_issue_note}\n\n" if feedback_issue_note else "")
+                    + f"Translated feedback:\n{translated_feedback}\n\n"
                     f"Summary:\n{summary}\n\n"
                     f"LLM Analysis:\n{analysis_text}\n"
                 )
@@ -2532,6 +2559,85 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
         field.send_keys(value)
         time.sleep(0.8)
         field.send_keys(Keys.TAB)
+
+    def _read_feedback_issue_select(self) -> tuple[str, str]:
+        """Return (option value, option text) currently selected on the Issue dropdown."""
+        result = self.driver.execute_script(
+            """
+            if (typeof g_form !== 'undefined' && g_form.getValue) {
+                var v = g_form.getValue(arguments[0]) || '';
+                var t = (g_form.getDisplayValue && g_form.getDisplayValue(arguments[0])) || '';
+                return [v, t];
+            }
+            var el = document.getElementById(arguments[1]);
+            if (!el) return ['', ''];
+            var opt = el.options[el.selectedIndex];
+            return [el.value || '', opt ? (opt.text || '') : ''];
+            """,
+            FEEDBACK_ISSUE_G_FORM_FIELD,
+            FEEDBACK_ISSUE_SELECT_ID,
+        )
+        if not result:
+            return "", ""
+        return str(result[0] or ""), str(result[1] or "")
+
+    def _write_feedback_issue_select(self, value: str) -> bool:
+        """Set the Issue dropdown. Human still Saves. Returns whether the write stuck."""
+        ok = self.driver.execute_script(
+            """
+            var value = arguments[0];
+            if (typeof g_form !== 'undefined' && g_form.setValue) {
+                g_form.setValue(arguments[1], value);
+                return true;
+            }
+            var el = document.getElementById(arguments[2]);
+            if (!el) return false;
+            el.value = value;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return el.value === value;
+            """,
+            value,
+            FEEDBACK_ISSUE_G_FORM_FIELD,
+            FEEDBACK_ISSUE_SELECT_ID,
+        )
+        return bool(ok)
+
+    def _apply_feedback_issue_on_form(
+        self, classification_data: dict, analysis_response_json: dict
+    ) -> str:
+        """Prefill Issue when overwrite is allowed; return a work-note line (or empty)."""
+        if not applies_feedback_issue(classification_data):
+            return ""
+        chosen = normalize_feedback_issue(analysis_response_json.get("feedback_issue"))
+        current_value, current_text = "", ""
+        try:
+            current_value, current_text = self._read_feedback_issue_select()
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Could not read Feedback Issue dropdown: %s", exc)
+        overwritten = feedback_issue_is_replaceable(current_value, current_text)
+        write_failed = False
+        if overwritten:
+            try:
+                if not self._write_feedback_issue_select(chosen):
+                    write_failed = True
+                else:
+                    self.logger(f"Feedback Issue set to {chosen}")
+            except Exception as exc:
+                write_failed = True
+                logging.getLogger(__name__).warning(
+                    "Could not set Feedback Issue dropdown to %s: %s", chosen, exc
+                )
+        else:
+            self.logger(
+                f"Feedback Issue left unchanged ({current_value or current_text}); "
+                f"LLM chose {chosen}"
+            )
+        return format_feedback_issue_work_note(
+            chosen,
+            current_value=current_value or current_text,
+            overwritten=overwritten and not write_failed,
+            write_failed=write_failed,
+        )
 
     def _prefill_ssh_lab_access_handover(self) -> None:
         """Assignment group first (T1), then Assigned to Yashashvi Singh."""

@@ -1268,6 +1268,39 @@ class TestBuildJiraSearchUrlLocationClause:
         assert "description ~" not in jql
 
 
+class TestNormalizeAnalysisFeedbackIssue:
+    def test_content_canonicalises_label(self):
+        result = SnowAIProcessor._normalize_content_analysis({
+            "reply_mode": "confirm_defect",
+            "is_valid_issue": True,
+            "feedback_issue": "Quiz function issue",
+        })
+        assert result["feedback_issue"] == "Quiz function issue_ccrses"
+
+    def test_content_missing_defaults_to_other(self):
+        result = SnowAIProcessor._normalize_content_analysis({
+            "reply_mode": "ask_more",
+            "is_valid_issue": False,
+        })
+        assert result["feedback_issue"] == "Other_ccrses"
+
+    def test_environment_canonicalises_value(self):
+        result = SnowAIProcessor._normalize_environment_analysis({
+            "reply_mode": "confirm_defect",
+            "is_valid_issue": True,
+            "feedback_issue": "Lab script not working_ccrses",
+        })
+        assert result["feedback_issue"] == "Lab script not working_ccrses"
+
+    def test_invalid_falls_back_to_other(self):
+        result = SnowAIProcessor._normalize_content_analysis({
+            "reply_mode": "teach",
+            "is_valid_issue": False,
+            "feedback_issue": "not a dropdown value",
+        })
+        assert result["feedback_issue"] == "Other_ccrses"
+
+
 class TestNormalizeContentAnalysisKeepsJiraDescription:
     """After ADR-0003: jira_description is no longer cleared on non-confirm_defect modes."""
 

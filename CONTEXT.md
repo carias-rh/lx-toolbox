@@ -31,6 +31,10 @@ _Avoid_: Ticket URL (ambiguous with ServiceNow)
 **Issue Section**:
 The Section the Learner is complaining about. Named in the Feedback text in many forms (8.8, chapter 8 section 8, ch08s08, 演習8.8).
 
+**Feedback Issue**:
+The ServiceNow **Issue** value on Course Content Feedback (for example Quiz function issue, Lab script not working). Reporting taxonomy for metrics and routing — not the Issue Section on the Guide.
+_Avoid_: Issue (ambiguous with Issue Section or generic “issue”), ticket issue
+
 **Support Request**:
 A ServiceNow ticket for account, subscription, or exam issues. Processed by the TTS team (T1).
 _Avoid_: Ticket (ambiguous)
@@ -228,3 +232,4 @@ The time window during which a specific engineer handles incoming tickets. Exter
 - A Resolution Follow-up gets a brief Response: thank the Learner, confirm we are glad it is resolved, invite them to reach out if anything else comes up. Do not recap their diagnosis, re-explain the cause, or give unsolicited advice. This is not explain-expected behaviour.
 - Whether a Learner Follow-up is a Resolution Follow-up is judged from the latest Learner Follow-up, not from earlier ones. An older "it is fixed" does not override a newer report that the problem is back.
 - A latest Learner Follow-up that both resolves the original report and raises a new problem is not a Resolution Follow-up; investigate the remaining claim.
+- Content, environment, and video Feedback get a Feedback Issue from analysis (the ServiceNow Issue value on Course Content). Suggestion already defaults to Other; do not change it. SSH Lab Access Feedback and manually managed Feedback leave Feedback Issue unchanged. A human-chosen Feedback Issue that is not empty, None, or Other is left as-is.
