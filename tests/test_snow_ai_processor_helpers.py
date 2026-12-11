@@ -1385,3 +1385,23 @@ class TestSkipJiraGate:
     def test_acknowledge_suggestion_does_not_skip(self):
         assert not self._should_skip(False, "acknowledge_suggestion")
 
+
+class TestAssignedToNeedsUpdate:
+    def _needs(self, current, name):
+        return SnowAIProcessor._assigned_to_needs_update(current, name)
+
+    def test_empty_current_needs_update(self):
+        assert self._needs("", "Carlos Arias")
+        assert self._needs(None, "Carlos Arias")
+
+    def test_already_matching_skips(self):
+        assert not self._needs("Carlos Arias", "Carlos Arias")
+        assert not self._needs("  carlos arias  ", "Carlos Arias")
+
+    def test_different_assignee_needs_update(self):
+        assert self._needs("Yashashvi Singh", "Carlos Arias")
+
+    def test_empty_signature_never_updates(self):
+        assert not self._needs("", "")
+        assert not self._needs("Someone", "  ")
+

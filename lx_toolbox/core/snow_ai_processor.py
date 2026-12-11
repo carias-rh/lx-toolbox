@@ -75,7 +75,7 @@ class SnowAIProcessor:
 
         self._init_llm_from_env()
 
-        self.SIGNATURE_NAME = os.environ.get("SIGNATURE_NAME", "Carlos Arias")
+        self.SIGNATURE_NAME = (os.environ.get("SIGNATURE_NAME") or "Carlos Arias").strip()
 
         # ServiceNow URLs from handler
         self.SNOW_BASE_URL = self.snow_handler.base_url
@@ -2512,6 +2512,7 @@ For example:
                 except Exception:
                     pass
 
+            self._prefill_assigned_to_operator(classification_data)
             if classification_data.get("is_ssh_lab_access_ticket"):
                 self._prefill_ssh_lab_access_handover()
 
@@ -2547,6 +2548,15 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
     # --------------------------
     SSH_HANDOVER_ASSIGNMENT_GROUP = "RHT Learner Experience"
     SSH_HANDOVER_ASSIGNEE = "Yashashvi Singh"
+    ASSIGNED_TO_DISPLAY_ID = "sys_display.x_redha_rht_task.assigned_to"
+    ASSIGNED_TO_G_FORM_FIELD = "assigned_to"
+
+    @staticmethod
+    def _assigned_to_needs_update(current_display: str | None, signature_name: str) -> bool:
+        wanted = (signature_name or "").strip()
+        if not wanted:
+            return False
+        return (current_display or "").strip().lower() != wanted.lower()
 
     def _snow_typeahead_fill(self, field_id: str, value: str) -> None:
         """Prefill a ServiceNow reference/typeahead field. Human still Saves."""
@@ -2559,6 +2569,54 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
         field.send_keys(value)
         time.sleep(0.8)
         field.send_keys(Keys.TAB)
+
+    def _read_assigned_to_display(self) -> str:
+        result = self.driver.execute_script(
+            """
+            if (typeof g_form !== 'undefined' && g_form.getDisplayValue) {
+                return g_form.getDisplayValue(arguments[0]) || '';
+            }
+            var el = document.getElementById(arguments[1]);
+            return el ? (el.value || '') : '';
+            """,
+            self.ASSIGNED_TO_G_FORM_FIELD,
+            self.ASSIGNED_TO_DISPLAY_ID,
+        )
+        return str(result or "")
+
+    def _write_assigned_to(self, name: str) -> None:
+        ok = self.driver.execute_script(
+            """
+            var name = arguments[0];
+            if (typeof g_form !== 'undefined' && g_form.setDisplayValue) {
+                g_form.setDisplayValue(arguments[1], name);
+                return true;
+            }
+            return false;
+            """,
+            name,
+            self.ASSIGNED_TO_G_FORM_FIELD,
+        )
+        if not ok:
+            self._snow_typeahead_fill(self.ASSIGNED_TO_DISPLAY_ID, name)
+
+    def _prefill_assigned_to_operator(self, classification_data: dict) -> None:
+        """Set Assigned to the operator running snow-ai (SIGNATURE_NAME). SSH handover overrides later."""
+        if classification_data.get("is_ssh_lab_access_ticket"):
+            return
+        name = (self.SIGNATURE_NAME or "").strip()
+        if not name:
+            logging.getLogger(__name__).warning("SIGNATURE_NAME is empty; leaving Assigned to unchanged")
+            return
+        try:
+            current = self._read_assigned_to_display()
+            if not self._assigned_to_needs_update(current, name):
+                self.logger(f"Assigned to already {name}")
+                return
+            self._write_assigned_to(name)
+            self.logger(f"Assigned to set to {name}")
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Could not set Assigned to %s: %s", name, exc)
 
     def _read_feedback_issue_select(self) -> tuple[str, str]:
         """Return (option value, option text) currently selected on the Issue dropdown."""
@@ -2911,7 +2969,7 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
         rol_avatar = (By.XPATH,
             '/html/body/div[1]/div[1]/header/div[2]/div/nav[2]/button[4]')
         try:
-            WebDriverWait(self.driver, 5).until(EC.element_to_be_clickable(rol_avatar))
+            WebDriverWait(self.driver, 10).until(EC.element_to_be_clickable(rol_avatar))
             self.logger("ROL session already active")
             self._rol_logged_in = True
         except Exception:
