@@ -20,11 +20,17 @@ from selenium.common.exceptions import StaleElementReferenceException, TimeoutEx
 from ..utils.config_manager import ConfigManager
 from ..utils.helpers import step_logger
 from .affects_version import (
+    affects_version_menu_matches_course,
     filter_released_affects_version_options,
-    pick_affects_version_with_llm,
+    filter_released_version_names_from_api,
+    pick_affects_version,
 )
+from .jira_versions_api import fetch_project_versions
 
 
+# Jira's version menu is @atlaskit/react-select. Group headings are not
+# role="group" ancestors; each option points at one with aria-describedby
+# ("Unreleased" / "Released"). The ancestor walk covers older markup.
 _SCrape_AFFECTS_VERSION_OPTIONS_JS = """
 const options = [];
 for (const el of document.querySelectorAll('[role="option"]')) {
@@ -32,27 +38,79 @@ for (const el of document.querySelectorAll('[role="option"]')) {
     const text = (el.textContent || '').trim();
     if (!text) continue;
     let group = '';
-    let node = el.parentElement;
-    while (node) {
-        const role = node.getAttribute('role');
-        if (role === 'group') {
-            const labelled = node.getAttribute('aria-labelledby');
-            if (labelled) {
-                const labelEl = document.getElementById(labelled);
-                group = (labelEl && labelEl.textContent || '').trim();
-            }
-            if (!group) {
-                const pres = node.querySelector('[role="presentation"]');
-                group = (pres && pres.textContent || node.textContent || '').trim().split('\\n')[0];
-            }
+    const described = el.getAttribute('aria-describedby') || '';
+    for (const id of described.split(/\\s+/)) {
+        if (!id) continue;
+        const labelEl = document.getElementById(id);
+        const label = (labelEl && labelEl.textContent || '').trim();
+        if (label) {
+            group = label;
             break;
         }
-        if (role === 'listbox') break;
-        node = node.parentElement;
+    }
+    if (!group) {
+        let node = el.parentElement;
+        while (node) {
+            const role = node.getAttribute('role');
+            if (role === 'group') {
+                const labelled = node.getAttribute('aria-labelledby');
+                if (labelled) {
+                    const labelEl = document.getElementById(labelled);
+                    group = (labelEl && labelEl.textContent || '').trim();
+                }
+                if (!group) {
+                    const pres = node.querySelector('[role="presentation"]');
+                    group = (pres && pres.textContent || node.textContent || '').trim().split('\\n')[0];
+                }
+                break;
+            }
+            if (role === 'listbox') break;
+            node = node.parentElement;
+        }
     }
     options.push({ text, group });
 }
 return options;
+"""
+
+_FIND_AFFECTS_VERSION_LISTBOX_JS = """
+const field = document.getElementById('versions-field');
+const listboxes = [...document.querySelectorAll('[role="listbox"]')];
+for (const lb of listboxes) {
+    if (!lb.querySelector('[role="option"]')) continue;
+    if (field && lb.contains(field)) return lb;
+}
+return listboxes.find(lb => lb.querySelector('[role="option"]')) || null;
+"""
+
+_RESET_AFFECTS_VERSION_MENU_SCROLL_JS = """
+const lb = (function () {
+""" + _FIND_AFFECTS_VERSION_LISTBOX_JS.strip() + """
+})();
+if (lb) lb.scrollTop = 0;
+return !!lb;
+"""
+
+_SCROLL_AFFECTS_VERSION_MENU_JS = """
+const lb = (function () {
+""" + _FIND_AFFECTS_VERSION_LISTBOX_JS.strip() + """
+})();
+if (!lb) return false;
+const before = lb.scrollTop;
+const step = Math.max(60, lb.clientHeight - 16);
+lb.scrollTop = Math.min(lb.scrollTop + step, lb.scrollHeight);
+return lb.scrollTop > before;
+"""
+
+_CLICK_AFFECTS_VERSION_OPTION_JS = """
+const target = arguments[0];
+for (const el of document.querySelectorAll('[role="option"]')) {
+    if ((el.textContent || '').trim() !== target) continue;
+    el.scrollIntoView({block: 'nearest'});
+    el.click();
+    return true;
+}
+return false;
 """
 
 
@@ -110,6 +168,7 @@ class JiraHandler:
         self.config = config
         self.logger = logger or step_logger
         self._logged_in = False
+        self._ptl_versions_api: list[dict] | None = None
     
     def _prompt_for_manual_login(self, message: str = None):
         """
@@ -638,6 +697,43 @@ class JiraHandler:
             html,
         )
 
+    def _collapsed_control(self, container_id: str):
+        boxes = [
+            el
+            for el in self.driver.find_elements(By.ID, container_id)
+            if el.is_displayed()
+        ]
+        if not boxes:
+            boxes = self.driver.find_elements(By.ID, container_id)
+        if not boxes:
+            return None
+        buttons = boxes[0].find_elements(By.CSS_SELECTOR, '[role="button"]')
+        return buttons[0] if buttons else boxes[0]
+
+    def _activate_collapsed_control(self, target) -> None:
+        """Open a collapsed create-dialog control.
+
+        snow-ai sets ``body`` zoom to 0.8. Firefox then ignores a JavaScript
+        ``click()`` on these buttons, so the input never mounts. A pointer
+        click lands. Enter is the fallback when the pointer click is blocked.
+        """
+        self.driver.execute_script(
+            "arguments[0].scrollIntoView({block:'center'});", target
+        )
+        try:
+            target.click()
+            return
+        except Exception:
+            logging.getLogger(__name__).debug(
+                "Pointer click did not land on collapsed field; trying Enter",
+                exc_info=True,
+            )
+        try:
+            self.driver.execute_script("arguments[0].focus();", target)
+            target.send_keys(Keys.ENTER)
+        except Exception:
+            self.driver.execute_script("arguments[0].click();", target)
+
     def expand_field(self, container_id: str, field_id: str, timeout: int = 10):
         """Click a collapsed create-dialog field so its input mounts."""
         found = self.driver.find_elements(By.ID, field_id)
@@ -651,11 +747,10 @@ class JiraHandler:
         self.driver.execute_script(
             "arguments[0].scrollIntoView({block:'center'});", container
         )
-        btn = container.find_elements(By.CSS_SELECTOR, '[role="button"]')
-        if btn and btn[0].get_attribute("aria-expanded") != "true":
-            self.driver.execute_script("arguments[0].click();", btn[0])
-        elif btn and not self.driver.find_elements(By.ID, field_id):
-            self.driver.execute_script("arguments[0].click();", btn[0])
+        target = self._collapsed_control(container_id) or container
+        expanded = (target.get_attribute("aria-expanded") or "").lower()
+        if expanded != "true" or not self.driver.find_elements(By.ID, field_id):
+            self._activate_collapsed_control(target)
         return self._wait_for(
             timeout,
             EC.presence_of_element_located((By.ID, field_id)),
@@ -690,7 +785,11 @@ class JiraHandler:
             logging.getLogger(__name__).debug(f"Failed to set component: {e}")
 
     def _open_affects_versions_field(self, course_code: str):
-        """Expand Affects versions and filter the list with the Course Code."""
+        """Expand Affects versions and wait for the Course Code search results.
+
+        Clicking the field paints an unrelated first page of versions. The
+        course list is a later search, so any ``[role=option]`` is not ready.
+        """
         field = self.expand_field("versions-container", "versions-field")
         self.driver.execute_script("arguments[0].focus(); arguments[0].click();", field)
         time.sleep(0.2)
@@ -699,38 +798,91 @@ class JiraHandler:
         query = course_code.strip().upper()
         if query:
             field.send_keys(query)
-        time.sleep(0.8)
-        try:
-            WebDriverWait(self.driver, 5).until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, '[role="option"]'))
-            )
-        except TimeoutException:
-            pass
+            try:
+                WebDriverWait(self.driver, 8).until(
+                    lambda _driver: affects_version_menu_matches_course(
+                        self.driver.execute_script(_SCrape_AFFECTS_VERSION_OPTIONS_JS) or [],
+                        query,
+                    )
+                )
+            except TimeoutException:
+                logging.getLogger(__name__).debug(
+                    "Affects version search for %s did not replace the menu",
+                    query,
+                )
         return field
 
+    def _collect_affects_version_options(self) -> list[dict]:
+        """Scrape every row in the Affects menu, scrolling the virtualized list."""
+        self.driver.execute_script(_RESET_AFFECTS_VERSION_MENU_SCROLL_JS)
+        seen: dict[str, dict] = {}
+        stagnant_rounds = 0
+        for _ in range(40):
+            batch = self.driver.execute_script(_SCrape_AFFECTS_VERSION_OPTIONS_JS) or []
+            before = len(seen)
+            for item in batch:
+                text = (item.get("text") or "").strip()
+                if text:
+                    seen.setdefault(text, item)
+            if len(seen) == before:
+                stagnant_rounds += 1
+            else:
+                stagnant_rounds = 0
+            scrolled = bool(self.driver.execute_script(_SCROLL_AFFECTS_VERSION_MENU_JS))
+            if not scrolled and stagnant_rounds >= 2:
+                break
+        return list(seen.values())
+
+    def _released_affects_versions_from_api(self, course_code: str) -> list[str]:
+        """Full Released list for a course from Jira REST (not the virtualized menu)."""
+        log = logging.getLogger(__name__)
+        try:
+            if self._ptl_versions_api is None:
+                self._ptl_versions_api = fetch_project_versions("PTL")
+            labels = filter_released_version_names_from_api(
+                self._ptl_versions_api, course_code
+            )
+            if labels:
+                log.debug(
+                    "Loaded %d released Affects version(s) for %s via REST API",
+                    len(labels),
+                    course_code,
+                )
+            return labels
+        except Exception as e:
+            log.debug("Affects versions REST lookup failed for %s: %s", course_code, e)
+            return []
+
     def collect_released_affects_version_options(self, course_code: str) -> list[str]:
-        """Return Released Affects version labels visible after filtering by Course Code."""
+        """Return Released Affects version labels for this course."""
         if not course_code:
             return []
+        via_api = self._released_affects_versions_from_api(course_code)
+        if via_api:
+            return via_api
         self._open_affects_versions_field(course_code)
-        raw = self.driver.execute_script(_SCrape_AFFECTS_VERSION_OPTIONS_JS) or []
+        raw = self._collect_affects_version_options()
         return filter_released_affects_version_options(raw, course_code)
 
     def _select_affects_version_option(self, exact_label: str, course_code: str) -> None:
+        """Pick one version in the create dialog (combobox search, not menu scrape)."""
+        try:
+            self._fill_combobox("versions-container", "versions-field", exact_label)
+            return
+        except Exception as first_error:
+            logging.getLogger(__name__).debug(
+                "Combobox fill for Affects version %r failed: %s",
+                exact_label,
+                first_error,
+            )
         field = self._open_affects_versions_field(course_code)
-        clicked = self.driver.execute_script(
-            """
-            const target = arguments[0];
-            for (const el of document.querySelectorAll('[role="option"]')) {
-                if ((el.textContent || '').trim() === target) {
-                    el.click();
-                    return true;
-                }
-            }
-            return false;
-            """,
-            exact_label,
-        )
+        clicked = False
+        for _ in range(40):
+            if self.driver.execute_script(_CLICK_AFFECTS_VERSION_OPTION_JS, exact_label):
+                clicked = True
+                break
+            if not self.driver.execute_script(_SCROLL_AFFECTS_VERSION_MENU_JS):
+                break
         if not clicked:
             raise RuntimeError(
                 f'Affects version option not found in dropdown: "{exact_label}"'
@@ -760,12 +912,12 @@ class JiraHandler:
                     course_code,
                 )
                 return
-            chosen = pick_affects_version_with_llm(
-                ask_llm,
-                mode,
-                course_code,
+            chosen = pick_affects_version(
                 released,
+                mode=mode,
                 platform_version=platform_version,
+                ask_llm=ask_llm,
+                course_code=course_code,
             )
             if not chosen:
                 log.debug(

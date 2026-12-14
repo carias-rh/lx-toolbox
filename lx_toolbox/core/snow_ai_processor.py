@@ -26,6 +26,7 @@ from .feedback_issue import (
     FEEDBACK_ISSUE_SELECT_ID,
     applies_feedback_issue,
     feedback_issue_is_replaceable,
+    feedback_issue_is_video,
     feedback_issue_llm_instruction,
     format_feedback_issue_work_note,
     normalize_feedback_issue,
@@ -807,6 +808,26 @@ class SnowAIProcessor:
             classification["is_video_issue_ticket"] = False
             classification["needs_lab_verification"] = False
         return classification
+
+    @staticmethod
+    def video_content_component_name(course: str) -> str:
+        """Jira component for video defects (course-prefixed, e.g. AU294 Video Content)."""
+        code = (course or "").strip().upper()
+        return f"{code} Video Content" if code else "Video Content"
+
+    @classmethod
+    def should_set_video_content_component(
+        cls, classification: dict | None, analysis: dict | None = None
+    ) -> bool:
+        """True when the create dialog needs the Video Content component."""
+        c = classification or {}
+        if c.get("is_video_issue_ticket"):
+            return True
+        a = analysis or {}
+        video_type = str(a.get("video_issue_type") or "").strip().lower()
+        if video_type and video_type != "videos_not_ready":
+            return True
+        return feedback_issue_is_video(a.get("feedback_issue"))
 
     @classmethod
     def apply_suggestion_classification(cls, classification: dict) -> dict:
@@ -3331,10 +3352,11 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
             "set Component",
             lambda: self.jira_handler.set_component(snow_info.get("Course", "")),
         )
-        if classification.get("is_video_issue_ticket", False):
+        if self.should_set_video_content_component(classification, analysis):
+            video_component = self.video_content_component_name(snow_info.get("Course", ""))
             self._jira_prefill_step(
                 "set Component Video Content",
-                lambda: self.jira_handler.set_component("Video Content"),
+                lambda vc=video_component: self.jira_handler.set_component(vc),
             )
         self._jira_prefill_step(
             "set Chapter",
@@ -3345,7 +3367,8 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
             lambda: self.jira_handler.set_affects_version_with_llm(
                 snow_info.get("Course", ""),
                 self.ask_llm,
-                mode="latest_released",
+                mode="prefer_platform",
+                platform_version=snow_info.get("Version", ""),
             ),
         )
 

@@ -6,7 +6,12 @@ import pytest
 from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
 
-from lx_toolbox.core.jira_handler import JiraHandler
+from lx_toolbox.core.jira_handler import (
+    JiraHandler,
+    _RESET_AFFECTS_VERSION_MENU_SCROLL_JS,
+    _SCrape_AFFECTS_VERSION_OPTIONS_JS,
+    _SCROLL_AFFECTS_VERSION_MENU_JS,
+)
 from lx_toolbox.core.snow_ai_processor import SnowAIProcessor
 
 
@@ -220,3 +225,113 @@ class TestNamedPrefillFailures:
         with pytest.raises(RuntimeError, match="failed during fill Summary") as caught:
             proc._jira_prefill_step("fill Summary", boom)
         assert "chrome://remote" not in str(caught.value)
+
+
+class TestExpandCollapsedField:
+    def test_expand_field_uses_a_pointer_click(self):
+        handler = JiraHandler.__new__(JiraHandler)
+        handler.driver = MagicMock()
+        button = MagicMock()
+        button.get_attribute.return_value = "false"
+        button.is_displayed.return_value = True
+        container = MagicMock()
+        container.is_displayed.return_value = True
+        container.find_elements.return_value = [button]
+        field = MagicMock()
+
+        def find_elements(by, value):
+            if by == By.ID and value == "versions-field":
+                return []
+            if by == By.ID and value == "versions-container":
+                return [container]
+            return []
+
+        handler.driver.find_elements.side_effect = find_elements
+        with patch("lx_toolbox.core.jira_handler.WebDriverWait") as wait_cls:
+            wait_cls.return_value.until.side_effect = [container, field]
+            result = handler.expand_field("versions-container", "versions-field")
+
+        button.click.assert_called_once()
+        handler.driver.execute_script.assert_any_call(
+            "arguments[0].scrollIntoView({block:'center'});", button
+        )
+        assert result is field
+
+
+class TestCollectAffectsVersionOptions:
+    def test_scrolls_until_new_rows_stop_appearing(self):
+        handler = JiraHandler.__new__(JiraHandler)
+        handler.driver = MagicMock()
+        page_one = [
+            {"text": "RH199 - RH199-RHEL9.3-en-2-20250415", "group": "Released"},
+            {"text": "RH199 - RHEL9.3-en-1-20240723", "group": "Released"},
+        ]
+        page_two = page_one + [
+            {"text": "RH199 - RHEL10.0-en-2-20250709", "group": "Released"},
+        ]
+        scrape_calls = {"n": 0}
+
+        def execute_script(script, *args):
+            if script == _RESET_AFFECTS_VERSION_MENU_SCROLL_JS:
+                return True
+            if script == _SCROLL_AFFECTS_VERSION_MENU_JS:
+                return scrape_calls["n"] < 2
+            if script == _SCrape_AFFECTS_VERSION_OPTIONS_JS:
+                scrape_calls["n"] += 1
+                if scrape_calls["n"] <= 2:
+                    return page_one
+                return page_two
+            return None
+
+        handler.driver.execute_script.side_effect = execute_script
+        raw = handler._collect_affects_version_options()
+        labels = [item["text"] for item in raw]
+        assert "RH199 - RHEL10.0-en-2-20250709" in labels
+        assert scrape_calls["n"] >= 3
+
+
+class TestAffectsVersionMenuWait:
+    def test_open_waits_until_every_option_matches_the_sku(self):
+        """The menu already shows an unrelated first page. Those options must not count as ready."""
+        handler = JiraHandler.__new__(JiraHandler)
+        handler.driver = MagicMock()
+        field = MagicMock()
+        handler.expand_field = MagicMock(return_value=field)
+        unfiltered = [
+            {"text": "TL112 - SRE1.x NEXT", "group": ""},
+            {"text": "RH124 - RHEL9.0-en-5-20230516", "group": ""},
+        ]
+        filtered = [
+            {"text": "DO180 - RHOCP4.x NEXT", "group": "Unreleased"},
+            {"text": "DO180 - RHOCP5.0-en-1-20261208", "group": "Released"},
+        ]
+        scrapes = {"n": 0}
+
+        def execute_script(script, *args):
+            if script == _SCrape_AFFECTS_VERSION_OPTIONS_JS:
+                scrapes["n"] += 1
+                if scrapes["n"] < 3:
+                    return unfiltered
+                return filtered
+            return None
+
+        handler.driver.execute_script.side_effect = execute_script
+        polls = []
+
+        def until(condition):
+            for _ in range(6):
+                ready = bool(condition(handler.driver))
+                polls.append(ready)
+                if ready:
+                    return True
+            raise AssertionError(polls)
+
+        with (
+            patch("lx_toolbox.core.jira_handler.time.sleep"),
+            patch("lx_toolbox.core.jira_handler.WebDriverWait") as wait_cls,
+        ):
+            wait_cls.return_value.until.side_effect = until
+            handler._open_affects_versions_field("do180")
+
+        assert polls == [False, False, True]
+        field.send_keys.assert_any_call("DO180")

@@ -55,6 +55,21 @@ class TestFeedbackIssueIsReplaceable:
         )
 
 
+class TestFeedbackIssueIsVideo:
+    def test_video_values(self):
+        from lx_toolbox.core.feedback_issue import feedback_issue_is_video
+
+        assert feedback_issue_is_video("Video missing/incorrect_ccrses")
+        assert feedback_issue_is_video("Video translation issues_ccrses")
+
+    def test_non_video(self):
+        from lx_toolbox.core.feedback_issue import feedback_issue_is_video
+
+        assert not feedback_issue_is_video("Quiz function issue_ccrses")
+        assert not feedback_issue_is_video("")
+        assert not feedback_issue_is_video(None)
+
+
 class TestAppliesFeedbackIssue:
     def test_content(self):
         assert applies_feedback_issue({"is_content_issue_ticket": True})

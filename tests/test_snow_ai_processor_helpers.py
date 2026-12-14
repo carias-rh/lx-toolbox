@@ -356,6 +356,37 @@ class TestIsRolePlatformUrl:
         assert SnowAIProcessor.is_role_platform_url("") is False
 
 
+class TestVideoContentComponent:
+    def test_component_name_includes_course_code(self):
+        assert SnowAIProcessor.video_content_component_name("au294") == "AU294 Video Content"
+        assert SnowAIProcessor.video_content_component_name("") == "Video Content"
+
+    def test_from_classification_flag(self):
+        assert SnowAIProcessor.should_set_video_content_component(
+            {"is_video_issue_ticket": True}, {}
+        )
+
+    def test_from_analysis_video_type(self):
+        assert SnowAIProcessor.should_set_video_content_component(
+            {"is_video_issue_ticket": False},
+            {"video_issue_type": "content_mismatch"},
+        )
+        assert not SnowAIProcessor.should_set_video_content_component(
+            {"is_video_issue_ticket": False},
+            {"video_issue_type": "videos_not_ready"},
+        )
+
+    def test_from_feedback_issue(self):
+        assert SnowAIProcessor.should_set_video_content_component(
+            {},
+            {"feedback_issue": "Video missing/incorrect_ccrses"},
+        )
+        assert not SnowAIProcessor.should_set_video_content_component(
+            {},
+            {"feedback_issue": "Quiz function issue_ccrses"},
+        )
+
+
 class TestApplySshLabAccessClassification:
     def test_heuristic_overrides_environment_flag(self):
         classification = {

@@ -22,6 +22,110 @@ JSON_OUTPUT_RULES = (
 )
 
 
+def affects_version_menu_matches_course(
+    raw_options: list[dict],
+    course_code: str,
+) -> bool:
+    """True when every visible option is a result for this Course Code.
+
+    Opening Affects versions paints an unrelated first page. The course list
+    arrives only after the SKU search returns, and every row of that list
+    contains the code.
+    """
+    code = (course_code or "").strip().upper()
+    if not code:
+        return False
+    texts = [(item.get("text") or "").strip() for item in raw_options or []]
+    texts = [text for text in texts if text]
+    if not texts:
+        return False
+    return all(code in text.upper() for text in texts)
+
+
+_AFFECTS_PLATFORM_VERSION = re.compile(
+    r"(?:RHEL|RHOCP|OCP|RH\d+-RHEL)(\d+)\.(\d+)",
+    re.IGNORECASE,
+)
+_AFFECTS_EN_BUILD = re.compile(r"-en-(\d+)-", re.IGNORECASE)
+_AFFECTS_DATE_SUFFIX = re.compile(r"-(\d{8})$")
+
+
+def affects_version_sort_key(label: str) -> tuple[int, int, int, int, str]:
+    """Order Jira Affects version labels newest-first by platform, en-N, and date."""
+    text = (label or "").strip()
+    major, minor, en_build, date_int = 0, 0, 0, 0
+    platform = _AFFECTS_PLATFORM_VERSION.search(text)
+    if platform:
+        major = int(platform.group(1))
+        minor = int(platform.group(2))
+    en_match = _AFFECTS_EN_BUILD.search(text)
+    if en_match:
+        en_build = int(en_match.group(1))
+    date_match = _AFFECTS_DATE_SUFFIX.search(text)
+    if date_match:
+        date_int = int(date_match.group(1))
+    return (major, minor, en_build, date_int, text)
+
+
+def _platform_version_in_label(platform_version: str, label: str) -> bool:
+    platform = (platform_version or "").strip()
+    if not platform or not label:
+        return False
+    parts = platform.split(".", 1)
+    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+        needle = f"{parts[0]}.{parts[1]}"
+    else:
+        needle = platform
+    return needle.lower() in label.lower()
+
+
+def choose_latest_released_affects_version(labels: list[str]) -> str | None:
+    """Pick the newest Released label using platform, en-N, and date tokens."""
+    cleaned = [(label or "").strip() for label in labels if (label or "").strip()]
+    if not cleaned:
+        return None
+    return max(cleaned, key=affects_version_sort_key)
+
+
+def choose_prefer_platform_affects_version(
+    labels: list[str],
+    platform_version: str,
+) -> str | None:
+    """Prefer labels that match the platform course version, else newest Released."""
+    cleaned = [(label or "").strip() for label in labels if (label or "").strip()]
+    if not cleaned:
+        return None
+    matching = [
+        label for label in cleaned if _platform_version_in_label(platform_version, label)
+    ]
+    pool = matching if matching else cleaned
+    return max(pool, key=affects_version_sort_key)
+
+
+def filter_released_version_names_from_api(
+    version_records: list[dict],
+    course_code: str,
+) -> list[str]:
+    """Released, non-archived PTL version names for this course (REST API rows)."""
+    if not course_code:
+        return []
+    code = course_code.strip().upper()
+    labels: list[str] = []
+    seen: set[str] = set()
+    for record in version_records or []:
+        name = (record.get("name") or "").strip()
+        if not name or code not in name.upper():
+            continue
+        if not record.get("released"):
+            continue
+        if record.get("archived"):
+            continue
+        if name not in seen:
+            seen.add(name)
+            labels.append(name)
+    return labels
+
+
 def filter_released_affects_version_options(
     raw_options: list[dict],
     course_code: str,
@@ -116,6 +220,32 @@ def parse_affects_version_choice(response: str, allowed: list[str]) -> str | Non
         allowed,
     )
     return None
+
+
+def pick_affects_version(
+    released_options: list[str],
+    *,
+    mode: str = "latest_released",
+    platform_version: str | None = None,
+    ask_llm: Callable[[str], str] | None = None,
+    course_code: str = "",
+) -> str | None:
+    """Choose a Released label deterministically; LLM is only a fallback."""
+    if not released_options:
+        return None
+    if mode == "prefer_platform":
+        chosen = choose_prefer_platform_affects_version(
+            released_options, platform_version or ""
+        )
+    else:
+        chosen = choose_latest_released_affects_version(released_options)
+    if chosen:
+        return chosen
+    if ask_llm is None:
+        return None
+    return pick_affects_version_with_llm(
+        ask_llm, mode, course_code, released_options, platform_version=platform_version
+    )
 
 
 def pick_affects_version_with_llm(

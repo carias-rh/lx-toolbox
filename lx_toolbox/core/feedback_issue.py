@@ -79,6 +79,12 @@ def normalize_feedback_issue(raw: str | None) -> str:
     return FEEDBACK_ISSUE_DEFAULT
 
 
+def feedback_issue_is_video(option_value: str | None) -> bool:
+    """True when the ServiceNow Issue value is video-related."""
+    raw = (option_value or "").strip().lower()
+    return bool(raw) and raw.startswith("video")
+
+
 def feedback_issue_is_replaceable(current_value: str | None, current_text: str | None = None) -> bool:
     """Whether automation may change the Issue dropdown (human-specific values are left alone)."""
     raw = current_value if (current_value is not None and str(current_value).strip()) else current_text
