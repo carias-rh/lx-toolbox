@@ -31,7 +31,7 @@ show_help() {
     echo ""
     echo "Arguments:"
     echo "  course_id     Full course ID (e.g., do280-4.14, rh124-9.3)"
-    echo "  environment   Lab environment: factory (default), rol, china"
+    echo "  platform      --env value: factory (default), rol, china"
     echo "  format        Output format: docx (default), html, pdf"
     echo ""
     echo "The source report is read from:"

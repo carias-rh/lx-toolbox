@@ -1,0 +1,3 @@
+# Playbook installs the machine; wizard collects personal keys
+
+LX Engineers cannot mint a Models.corp User Key or a Jira API token from Ansible, and the playbook must not write those values. Team install is `./install.sh`: Ansible for packages, venv, `/usr/bin` wrappers and geckodriver, and `LX_TOOLBOX_DIR` in `/etc/environment`; then an interactive wizard for VPN, `USER_KEY`, `SIGNATURE_NAME`, and Jira. Wrappers stay in `/usr/bin` because systemd user PATH on Fedora CSB has no `~/.local/bin`, and `webdriver.Firefox()` finds geckodriver on PATH. Playbook-only cannot create those keys. Docs-only left Carlos as the helpdesk.

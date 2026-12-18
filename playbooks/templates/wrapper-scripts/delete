@@ -25,7 +25,7 @@ show_help() {
     echo ""
     echo "Arguments:"
     echo "  course       Course ID or short name (e.g., '199', 'do180', 'rh124-9.3')"
-    echo "  environment  Optional: rol (default), factory, china"
+    echo "  platform     Optional --env value: rol (default), factory, china"
     echo ""
     echo "Examples:"
     echo "  delete 199              # Delete rh199 lab on ROL production"

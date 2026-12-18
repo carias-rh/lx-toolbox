@@ -3,7 +3,11 @@
 Seam: SnowAIProcessor static/class methods called directly without instantiation.
 """
 
+from unittest.mock import patch
+
 import pytest
+import requests
+
 from lx_toolbox.core.snow_ai_processor import SnowAIProcessor
 
 VALID_CONTENT_MODES = {"confirm_defect", "teach", "ask_more", "lab_pending", "explain_expected", "acknowledge_resolved", "acknowledge_suggestion"}
@@ -1435,4 +1439,31 @@ class TestAssignedToNeedsUpdate:
     def test_empty_signature_never_updates(self):
         assert not self._needs("", "")
         assert not self._needs("Someone", "  ")
+
+
+class TestEnsureModelsCorpReachable:
+    def _proc(self, provider="openai"):
+        inst = SnowAIProcessor.__new__(SnowAIProcessor)
+        inst.LLM_PROVIDER = provider
+        return inst
+
+    def test_skips_when_not_openai(self):
+        inst = self._proc("ollama")
+        with patch("lx_toolbox.core.snow_ai_processor.requests.get") as get:
+            inst._ensure_models_corp_reachable()
+        get.assert_not_called()
+
+    def test_ok_when_portal_responds(self):
+        inst = self._proc()
+        with patch("lx_toolbox.core.snow_ai_processor.requests.get"):
+            inst._ensure_models_corp_reachable()
+
+    def test_exits_when_portal_down(self):
+        inst = self._proc()
+        with patch(
+            "lx_toolbox.core.snow_ai_processor.requests.get",
+            side_effect=requests.exceptions.ConnectionError("down"),
+        ):
+            with pytest.raises(SystemExit, match="Red Hat VPN"):
+                inst._ensure_models_corp_reachable()
 

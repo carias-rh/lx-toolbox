@@ -1,6 +1,6 @@
 - name: LX Toolbox installer
   hosts: localhost
-  become: true
+  become: false
   vars:
     lx_toolbox_dir: "{{ playbook_dir | dirname }}"
     wrapper_scripts:
@@ -16,6 +16,7 @@
 
   tasks:
     - name: Ensure system dependencies are installed
+      become: true
       ansible.builtin.package:
         name:
           - python3-pip
@@ -43,58 +44,61 @@
         dest: "/tmp/geckodriver-v0.36.0-linux64.tar.gz"
       tags: drivers
 
+    # /usr/bin (not ~/.local/bin): systemd user PATH has no ~/.local/bin, and
+    # webdriver.Firefox() finds geckodriver on PATH. Wrappers use command -v.
     - name: Extract geckodriver into /usr/bin/
+      become: true
       ansible.builtin.unarchive:
         src: "/tmp/geckodriver-v0.36.0-linux64.tar.gz"
         dest: "/usr/bin/"
+        remote_src: true
+        mode: "0755"
       tags: drivers
 
-
-    # LX Toolbox symlinks (use repo directly, no /opt copy)
+    # Symlink into the clone; do not copy the repo to /opt.
     - name: Create symlink for lx-tool in /usr/bin/
+      become: true
       ansible.builtin.file:
         src: "{{ lx_toolbox_dir }}/scripts/lx-tool"
         dest: "/usr/bin/lx-tool"
         state: link
-        force: yes
+        force: true
       tags: scripts
 
     - name: Create symlinks for wrapper scripts in /usr/bin/
+      become: true
       ansible.builtin.file:
         src: "{{ lx_toolbox_dir }}/playbooks/templates/wrapper-scripts/{{ item }}"
         dest: "/usr/bin/{{ item }}"
         state: link
-        force: yes
+        force: true
       loop: "{{ wrapper_scripts }}"
       tags: scripts
 
     - name: Set LX_TOOLBOX_DIR in /etc/environment
+      become: true
       ansible.builtin.lineinfile:
         path: /etc/environment
         regexp: '^LX_TOOLBOX_DIR='
         line: 'LX_TOOLBOX_DIR={{ lx_toolbox_dir }}'
-        create: yes
+        create: true
       tags: scripts
 
-    - name: Install Ollama (for AI features)
+    - name: Install Ollama (optional local LLM)
+      become: true
       ansible.builtin.shell: curl -fsSL https://ollama.com/install.sh | sh
       args:
         creates: /usr/bin/ollama
-      tags: 
+      when: install_ollama | default(false) | bool
+      tags:
         - install
         - ai-capabilities
-
 
     - name: Display post-installation message
       ansible.builtin.debug:
         msg:
-          - "LX Toolbox Installation Complete!"
-          - ""
+          - "LX Toolbox machine install complete."
           - "Installed from: {{ lx_toolbox_dir }}"
-          - ""
-          - "Available commands: lx-tool, start, stop, delete, recreate, impersonate, qa, check-links, snow-ai"
-          - ""
-          - "To update: git pull"
+          - "Wrappers in /usr/bin: lx-tool, start, stop, delete, recreate, impersonate, qa, qa-report, snow-ai, check-links"
+          - "Credentials: run ./install.sh (or scripts/setup-wizard.sh)."
       tags: always
-
-

@@ -3,68 +3,57 @@
 Automation tools for various work tasks including lab operations, ServiceNow, and Jira. 
 
 ## Features
-- **ServiceNow to Jira AI Processor**: LLM-powered ticket classification, analysis, and Jira ticket preparation — supports [Models.corp](https://developer.models.corp.redhat.com/) (Red Hat internal cloud) or a local Ollama instance
+- **ServiceNow to Jira AI Processor**: LLM-powered ticket classification, analysis, and Jira ticket preparation — [Models.corp](https://models.corp.redhat.com/portal/) (Red Hat VPN) is the team default; local Ollama is a fallback
 - **QA Automation**: Run automated QA tests on lab exercises
 - **Lab Operations**: Create, start, stop, delete, and manage labs
 - **User Impersonation**: Switch to different users for testing
-- **Multi-Environment Support**: Works with ROL, Factory, and China environments
+- **Multi-Platform Support**: ROL, Factory, and China (`--env` flag)
 - **ServiceNow Auto-Assignment**: Automated ticket assignment with team-specific configurations
 - **Link Checker**: Validate external links in course content with PDF/JSON reports and Jira integration
 
 ## Prerequisites
 
-- Python 3.8+
-- Firefox or Chrome browser
-- Geckodriver (for Firefox) or Chromedriver (for Chrome)
-- Podman or Docker (for Link Checker - optional but recommended for faster link validation)
+- Fedora CSB (Corporate Standard Build) laptop with sudo for RPM packages
+- Red Hat VPN (required for Models.corp and `snow-ai`)
+- Firefox or Chrome
+- Python 3.8+ (installed by the playbook if needed)
 
 ## Installation
-The scripts are intended to be installed on your local machine, not lab's workstation. Only tested for Fedora 42.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/carias-rh/lx-toolbox.git
-   cd lx-toolbox
-   ```
+Install on your laptop, not on a Lab Workstation. Tested on Fedora 42 CSB.
 
-2. Set up your credentials:
-   ```bash
-   # Copy the template
-   cp env.template .env
-   
-   # Edit with your credentials
-   vim .env  # or use your preferred editor
-   ```
+```bash
+git clone https://github.com/carias-rh/lx-toolbox.git
+cd lx-toolbox
+./install.sh
+```
 
-3. Configure settings:
-   ```bash
-   cp config/config.ini.example config/config.ini
-   
-   # Edit config/config.ini as needed
-   vim config/config.ini
-   ```
+`./install.sh` runs Ansible (packages, venv, geckodriver + wrappers in `/usr/bin`, `LX_TOOLBOX_DIR` in `/etc/environment`) then a wizard that:
 
-4. Run the installer (creates virtualenv, installs dependencies, drivers, and deploys lx-toolbox):
-   ```bash
-   # Basic installation (skips Ollama - recommended for faster setup)
-   ansible-playbook playbooks/setup.yml -K --skip-tags ai-capabilities
-   
-   # Full installation including Ollama (for SNOW AI features)
-   ansible-playbook playbooks/setup.yml -K
-   ```
+1. Checks the Red Hat VPN can reach [Models.corp](https://models.corp.redhat.com/portal/)
+2. Writes `RH_USERNAME`, `SIGNATURE_NAME`, Models.corp `USER_KEY`, and Jira REST credentials (`JIRA_EMAIL` + API token)
+3. Copies `config/config.ini` with ROL, Factory, and China Platform URLs and the assigned-to-me Feedback Queue
+
+Re-run `./install.sh` (or `scripts/setup-wizard.sh` alone) to rotate keys; Enter keeps existing values.
+
+Machine-only (no wizard): `ansible-playbook playbooks/setup.yml --ask-become-pass`
+
+Optional local Ollama: `ansible-playbook playbooks/setup.yml --ask-become-pass -e install_ollama=true`
 
 ## Usage
 
-After running the Ansible setup.yml playbook, wrapper commands are available system-wide.
+After install, wrappers are in `/usr/bin` so they work from a terminal, systemd user timers, and Selenium (`geckodriver` is on the same PATH). `~/.local/bin` is **not** used: Fedora CSB systemd user sessions do not include it.
+
+Docs say **Platform**; the CLI flag stays `--env` (`rol`, `factory`, `china`).
 
 ### Quick Start (Wrapper Commands)
 
-These simplified commands are installed to `/usr/bin/` and available from anywhere:
+Lab wrappers default to ROL. `qa` and `qa-report` default to Factory.
 
 ```bash
 # Start a lab
 start rh124-9.3
-start do180 factory          # Use Factory environment
+start do180 factory          # Factory Platform
 
 # Stop a lab
 stop rh124-9.3
@@ -82,11 +71,11 @@ recreate do180 factory
 impersonate rh124-9.3 jsmith
 impersonate do180-4.14 jsmith
 
-# Run QA automation
-qa 124 2.3                        # Run QA on chapter 2.3
-qa do180 ch02s05 factory          # Run on Factory
+# Run QA automation (Factory by default)
+qa 124 2.3                        # Chapter 2.3 on Factory
+qa do180 ch02s05 rol              # Rare: QA on ROL
 
-# Check links in course content
+# Check links (experimental; installed, not covered by the wizard)
 check-links --course do280-4.18
 check-links --course rh124 --all-versions
 check-links --course do180 --create-jira
@@ -119,10 +108,10 @@ The ServiceNow to Jira AI Processor uses an LLM to analyze and classify ServiceN
 
 ### Prerequisites
 
-**Option A — Models.corp (recommended, no local install)**
+**Option A — Models.corp (team default, Red Hat VPN required)**
 
-Get your user key and browse available models at [models.corp.redhat.com](https://developer.models.corp.redhat.com/).
-Full getting-started guide: [Models.corp — Your First Chatbot](https://gitlab.cee.redhat.com/models-corp/user-documentation/-/blob/main/tutorials/01-your-first-chatbot.md).
+Portal: [models.corp.redhat.com/portal](https://models.corp.redhat.com/portal/).
+Docs: [Models.corp MaaS](https://gitlab.cee.redhat.com/models-corp/user-documentation/-/tree/main/maas).
 
 **Option B — Local Ollama**
 
@@ -135,7 +124,7 @@ Add one of the following blocks to your `.env` file:
 
 ```bash
 # ── Option A: Models.corp ───────────────────────────────────────────────────
-# Browse models and get your key at https://developer.models.corp.redhat.com/
+# Portal: https://models.corp.redhat.com/portal/
 LLM_PROVIDER=openai
 OPENAI_MODEL=ibm-granite/granite-4.1-8b
 OPENAI_BASE_URL=https://granite-4-1-8b--apicast-production.apps.int.stc.ai.prod.us-east-1.aws.paas.redhat.com/v1
@@ -153,11 +142,9 @@ OPENAI_MAX_TOKENS=4096
 # Your signature for responses
 SIGNATURE_NAME=Your Name
 ```
-Configure ServiceNow url path in the `config/config.ini` file:
-```bash
-SNOW_BASE_URL = <ask to Carlos Arias>
-SNOW_FEEDBACK_QUEUE_PATH = <ask to Carlos Ariass>
-```
+`config/config.ini` (copied from the example by the wizard) uses `https://hub.redhat.com` and the assigned-to-me Feedback Queue — whoever is signed into ServiceNow.
+
+Jira REST (`JIRA_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`) is required so Affects versions can be fetched from PTL. Create a token at [Atlassian API tokens](https://id.atlassian.com/manage-profile/security/api-tokens). Email is your Atlassian login (usually SSO). If REST is down, the create-dialog dropdown is still used.
 ### CLI Commands
 
 ```bash
@@ -522,7 +509,8 @@ lx-toolbox/
 │   └── config.ini
 ├── scripts/             # Wrapper scripts
 │   └── lx-tool
-├── playbooks/           # Legacy Ansible files (to be removed)
+├── playbooks/           # Ansible machine install
+├── install.sh           # Team entry: playbook + credential wizard
 ├── .env                 # Environment variables (credentials)
 └──  requirements.txt     # Python dependencies
 ```
@@ -539,7 +527,7 @@ If you encounter "Username not configured":
 For SNOW AI Processor issues:
 
 **Models.corp provider (`LLM_PROVIDER=openai`)**
-1. Verify your `USER_KEY` in `.env` — get it from [models.corp.redhat.com](https://developer.models.corp.redhat.com/) (see the [getting-started guide](https://gitlab.cee.redhat.com/models-corp/user-documentation/-/blob/main/tutorials/01-your-first-chatbot.md))
+1. Connect to the Red Hat VPN, then verify `USER_KEY` in `.env` — portal [models.corp.redhat.com/portal](https://models.corp.redhat.com/portal/) ([MaaS docs](https://gitlab.cee.redhat.com/models-corp/user-documentation/-/tree/main/maas))
 2. Do not set `OPENAI_API_KEY` in `.env`; use `USER_KEY` instead to avoid collision with a real OpenAI key that may be set in your shell environment
 3. The endpoint uses a self-signed certificate — SSL verification is disabled automatically for this provider
 

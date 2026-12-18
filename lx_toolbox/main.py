@@ -341,7 +341,7 @@ def versions(ctx, course_name):
 @lab.command()
 @click.argument('course_id')
 @click.argument('chapter_section', required=False, default=None)
-@click.option('--env', '-e', default='rol', help='Lab environment (rol, factory, china)')
+@click.option('--env', '-e', default='factory', help='Platform (--env): factory (default), rol, china')
 @click.option('--browser', '-b', default='firefox', help='Browser to use (firefox, chrome)')
 @click.option('--headless/--no-headless', default=False, help='Run browser in no-headless mode')
 @click.option('--tune', is_flag=True, default=False, help='Tune the workstation with Ricardo DaCosta\'s tools')
@@ -354,7 +354,7 @@ def qa(ctx, course_id, chapter_section, env, browser, headless, tune):
     If not provided, starts from the first guided exercise.
     """
     config = ctx.obj['config']
-    environment = env or config.get("General", "default_lab_environment", "rol")
+    environment = env or config.get("General", "default_lab_environment", "factory")
     course_id = resolve_course_id(course_id)
     
     # Resolve chapter_section format (e.g., "2.7" → "ch02s07")

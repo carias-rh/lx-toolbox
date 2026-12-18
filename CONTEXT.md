@@ -24,6 +24,10 @@ _Avoid_: Operator, support agent
 A ServiceNow ticket submitted by a Learner reporting a problem or observation about a course. Processed by the LX team (T2).
 _Avoid_: Ticket (ambiguous), case, incident
 
+**Feedback Queue**:
+The ServiceNow list of Feedback assigned to the signed-in LX Engineer (assigned-to-me, open state). What the LX Engineer processes when they are not given a specific Feedback id.
+_Avoid_: Ticket queue, Carlos's URL
+
 **Capture URL**:
 The Guide page URL stamped into the Feedback when the Learner opened the form. Not necessarily the Issue Section.
 _Avoid_: Ticket URL (ambiguous with ServiceNow)
@@ -153,6 +157,10 @@ _Avoid_: Environment (ambiguous), sandbox
 Provisioning and powering on the Lab VMs from the Platform panel.
 _Avoid_: Lab start (ambiguous with Lab Script)
 
+**Impersonation**:
+An LX Engineer acting as a named Learner on a Platform Lab page. Not available on ROLE.
+_Avoid_: sudo, login as
+
 **Lab Script**:
 A command run inside the Workstation VM: `lab start <exercise>`, `lab grade <exercise>`, or `lab finish <exercise>`. Initializes, evaluates, or cleans up a specific exercise.
 _Avoid_: Lab command
@@ -171,7 +179,7 @@ The deployment where courses are hosted and Labs are provisioned: ROL, ROLE, Fac
 A Platform used by Learners: ROL, ROLE, or China. Issues are always reproduced on the same Production Platform the Learner reported from.
 
 **ROLE**:
-Production Platform for Internal Learners. Hosted at `role.rhu.redhat.com`. Internal Learners report ordinary Guide, Lab, and video Feedback as well as SSH Lab Access Feedback. Only SSH Lab Access Feedback is investigated on ROLE itself; other types are reproduced on ROL.
+Production Platform for Internal Learners. Hosted at `role.rhu.redhat.com`. Internal Learners report ordinary Guide, Lab, and video Feedback as well as SSH Lab Access Feedback. Only SSH Lab Access Feedback is investigated on ROLE itself; other types are reproduced on ROL. An LX Engineer may point ROL at ROLE when Lab hours on ROL are exhausted; Impersonation still does not work there.
 
 **SSH Lab Access**:
 How Internal Learners reach a ROLE Lab: download an SSH private key from the Lab page, then SSH from their local machine through a jump host (`cloud-user@<ip>:22022`) as `student@workstation`. The jump host IP changes per Lab.
@@ -210,6 +218,7 @@ The time window during which a specific engineer handles incoming tickets. Exter
 - A "missing information" complaint is often valid when Specifications lack detail only found in Show Solution.
 - do/ai-family Labs often need ~30–40 minutes on First Boot (Cluster Readiness Check / operators still coming up); complaints that match that startup pattern are usually expected behavior.
 - Git clone, TLS/SSL certificate, and application errors inside a running workbench are not First Boot — do not treat them as cluster warm-up.
+- Impersonation is not available on ROLE. Using ROLE as overflow when ROL Lab hours are exhausted is Start Lab only.
 - SSH Lab Access Feedback is never a Defect. Classify it from the Feedback text: the Internal Learner is stuck on SSH Lab Access (private key, jump host, `rht_classroom.rsa`, `cloud-user`, `DOWNLOAD SSH KEY`, `ssh -J`). A ROLE URL alone is not enough — Internal Learners also report ordinary Guide and Lab issues. Those stay content, environment, or video Feedback and are investigated on ROL. SSH Lab Access Feedback is investigated on ROLE in the Lab Environment tab.
 - For every Feedback except SSH Lab Access Feedback and Resolution Follow-up, the LX Engineer is given a Jira search and a prefilled create dialog. That includes Suggestion. That is not confirmation a Defect exists. The Response still follows whether a Defect is confirmed: only then tell the Learner the issue was identified.
 - A Suggestion Response thanks the Learner, acknowledges that the idea or praise was received and will be considered, and does not ask for more information or promise that the change will be made.

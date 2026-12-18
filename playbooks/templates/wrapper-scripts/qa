@@ -26,7 +26,7 @@ show_help() {
     echo "Arguments:"
     echo "  course           Course ID or short name (e.g., '199', 'do180', 'rh124-9.3')"
     echo "  chapter.section  Chapter and section number (e.g., '2.3', '4.1')"
-    echo "  environment      Optional: rol (default), factory, china"
+    echo "  platform         Optional --env value: factory (default), rol, china"
     echo ""
     echo "Options:"
     echo "  --tune                  Tune the workstation with custom tools/aliases"
@@ -50,7 +50,7 @@ CHAPTER_SECTION="$2"
 shift 2
 
 # Parse remaining arguments
-ENV="rol"
+ENV="factory"
 EXTRA_ARGS=""
 
 while [[ $# -gt 0 ]]; do

@@ -22,7 +22,7 @@ elif [[ -x "${LX_TOOLBOX_DIR}/venv/bin/python3" ]]; then
     VENV_PYTHON="${LX_TOOLBOX_DIR}/venv/bin/python3"
 else
     echo "Error: Virtual environment not found at ${LX_TOOLBOX_DIR}/.venv or ${LX_TOOLBOX_DIR}/venv" >&2
-    echo "Please run the setup playbook first: ansible-playbook playbooks/setup.yml -K" >&2
+    echo "Please run ./install.sh from the lx-toolbox clone." >&2
     exit 1
 fi
 

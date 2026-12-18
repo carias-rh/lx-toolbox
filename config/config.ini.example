@@ -2,45 +2,35 @@
 default_selenium_driver = firefox
 default_lab_environment = rol
 debug_mode = false
-default_assignee = your_name # for ServiceNow ticket autoassign
 
 [LabEnvironments]
 rol_base_url = https://rol.redhat.com/rol/app/courses/
-factory_base_url = https://rol-factory-prod.ole.redhat.com/rol/app/courses/
+factory_base_url = https://rol-factory.ole.redhat.com/rol/app/courses/
 china_base_url = https://rol-cn.ole.redhat.com/rol/app/courses/
+# Overflow when ROL Lab hours are exhausted. Impersonation does not work on ROLE.
+# rol_base_url = https://role.rhu.redhat.com/rol-rhu/app/courses/
 
 [ServiceNow]
-# Add any non-sensitive ServiceNow configurations here
-# SNOW_INSTANCE_URL, SNOW_API_USER, SNOW_API_PASSWORD should be in .env file
-SNOW_BASE_URL = <ask to carias@redhat.com>
-SNOW_FEEDBACK_QUEUE_PATH = <ask to carias@redhat.com>
-
+# Assigned-to-me Feedback Queue for whoever is signed into hub.redhat.com
+SNOW_BASE_URL = https://hub.redhat.com
+SNOW_FEEDBACK_QUEUE_PATH = /x_redha_rht_task_list.do?sysparm_query=assigned_toDYNAMIC90d1921e5f510100a9ad2572f2b477fe%5EstateIN2%5Eactive%3Dtrue%5Eshort_descriptionLIKEFeedback%3A&sysparm_first_row=1&sysparm_view=
 
 [LMS]
-# LMS API configuration
 # LMS_USERNAME, LMS_CLIENT_ID, LMS_CLIENT_SECRET should be in .env file
 
 [T1]
-# T1 team specific configuration
 # T1_FRONTEND_OPENSHIFT_ROUTE should be in .env file for round robin
 
 [T2]
 # T2 team specific configuration
 
 [QA]
-# QA command execution settings
-command_delay_seconds = 3
-install_command_delay_seconds = 30
-# Seconds to wait per character when pasting commands (increase for slow connections)
-paste_delay_per_char = 0.01
-# Default WebDriverWait timeout in seconds (increase for slow connections)
-driver_wait_seconds = 2
+paste_delay_per_char = 0.1
+driver_wait_seconds = 7
 
 [Jira]
-# Add any non-sensitive Jira configurations here
-# Example: default_project_key = "LXSUPPORT"
+# JIRA_URL, JIRA_EMAIL, and JIRA_API_TOKEN are in .env
 
 [Paths]
-# Paths to drivers or other local resources if needed, though ideally drivers are managed by WebDriver manager
 # geckodriver_path = /usr/local/bin/geckodriver
-# chromedriver_path = /usr/local/bin/chromedriver 
+# chromedriver_path = /usr/local/bin/chromedriver

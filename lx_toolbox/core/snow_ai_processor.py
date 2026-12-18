@@ -76,7 +76,7 @@ class SnowAIProcessor:
 
         self._init_llm_from_env()
 
-        self.SIGNATURE_NAME = (os.environ.get("SIGNATURE_NAME") or "Carlos Arias").strip()
+        self.SIGNATURE_NAME = (os.environ.get("SIGNATURE_NAME") or "").strip()
 
         # ServiceNow URLs from handler
         self.SNOW_BASE_URL = self.snow_handler.base_url
@@ -354,7 +354,7 @@ class SnowAIProcessor:
         if self.LLM_PROVIDER != "ollama":
             logger.warning(
                 "Models.corp credential unusable (%s); falling back to local Ollama "
-                "(%s at %s). Refresh USER_KEY at https://developer.models.corp.redhat.com/",
+                "(%s at %s). Refresh USER_KEY at https://models.corp.redhat.com/portal/",
                 reason,
                 self.OLLAMA_MODEL,
                 self.OLLAMA_HOST,
@@ -403,6 +403,14 @@ class SnowAIProcessor:
                 return self._fallback_to_local_ollama(
                     prompt, plain_text=plain_text, reason=reason
                 )
+            if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+                logger.error(
+                    "Cannot reach Models.corp at %s: %s. Connect to the Red Hat VPN, then retry. "
+                    "Portal: https://models.corp.redhat.com/portal/",
+                    self.OPENAI_BASE_URL,
+                    e,
+                )
+                return ""
             logger.error("Could not reach OpenAI-compatible API at %s: %s", self.OPENAI_BASE_URL, e)
             return ""
         except ValueError as e:
@@ -431,7 +439,7 @@ class SnowAIProcessor:
 
     def _init_llm_from_env(self) -> None:
         """Load LLM provider settings from environment (matches j2 script semantics)."""
-        self.LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "ollama").strip().lower()
+        self.LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "openai").strip().lower()
         self.OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "ministral-3:8b")
         self.OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
         self.OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "600"))
@@ -3383,7 +3391,29 @@ Never use asterisks for bold formatting (e.g. **word**). Use plain text only.
         except Exception:
             pass
 
+    def _ensure_models_corp_reachable(self) -> None:
+        """Abort early when Models.corp is the provider but the VPN/portal is down."""
+        if self.LLM_PROVIDER != "openai":
+            return
+        logger = logging.getLogger(__name__)
+        portal = "https://models.corp.redhat.com/portal/"
+        try:
+            import urllib3
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+            requests.get(portal, timeout=8, verify=False)
+        except requests.exceptions.RequestException as exc:
+            logger.error(
+                "Cannot reach Models.corp (%s). Connect to the Red Hat VPN, then retry. Portal: %s",
+                exc,
+                portal,
+            )
+            raise SystemExit(
+                "Cannot reach Models.corp. Connect to the Red Hat VPN, then retry.\n"
+                f"Portal: {portal}"
+            ) from exc
+
     def run(self, tickets: list[str] | None = None, environment: str = "rol"):
+        self._ensure_models_corp_reachable()
         # Pre-login services in base window
         self.prelogin_all(environment=environment)
 
