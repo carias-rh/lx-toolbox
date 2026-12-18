@@ -353,9 +353,13 @@ class SnowAIProcessor:
         logger = logging.getLogger(__name__)
         if self.LLM_PROVIDER != "ollama":
             logger.warning(
-                "Models.corp credential unusable (%s); falling back to local Ollama "
-                "(%s at %s). Refresh USER_KEY at https://models.corp.redhat.com/portal/",
+                "Models.corp credential unusable (%s) at %s model %s; falling back to local Ollama "
+                "(%s at %s). Use a MaaS API key from https://models.corp.redhat.com/portal/ "
+                "with OPENAI_BASE_URL=https://models.corp.redhat.com/oai/v1 "
+                "(not the old Apicast URL or developer.models.corp application keys).",
                 reason,
+                getattr(self, "OPENAI_BASE_URL", "?"),
+                getattr(self, "OPENAI_MODEL", "?"),
                 self.OLLAMA_MODEL,
                 self.OLLAMA_HOST,
             )
@@ -363,7 +367,7 @@ class SnowAIProcessor:
         return self._ask_ollama(prompt, plain_text=plain_text)
 
     def _ask_openai(self, prompt: str, plain_text: bool = False) -> str:
-        """Call an OpenAI-compatible chat completions endpoint (e.g. granite-4.1-8b)."""
+        """Call an OpenAI-compatible chat completions endpoint (Models.corp MaaS)."""
         logger = logging.getLogger(__name__)
         if not (self.OPENAI_API_KEY or "").strip():
             return self._fallback_to_local_ollama(
@@ -445,10 +449,10 @@ class SnowAIProcessor:
         self.OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "600"))
         self.OLLAMA_MAX_NUM_CTX = int(os.environ.get("OLLAMA_MAX_NUM_CTX", "32768"))
 
-        self.OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "ibm-granite/granite-4.1-8b")
+        self.OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "granite-4-1-8b")
         self.OPENAI_BASE_URL = os.environ.get(
             "OPENAI_BASE_URL",
-            "https://granite-4-1-8b--apicast-production.apps.int.stc.ai.prod.us-east-1.aws.paas.redhat.com/v1",
+            "https://models.corp.redhat.com/oai/v1",
         ).rstrip("/")
         self.OPENAI_API_KEY = os.environ.get("USER_KEY", os.environ.get("OPENAI_API_KEY", ""))
         self.OPENAI_TIMEOUT_SECONDS = int(os.environ.get("OPENAI_TIMEOUT_SECONDS", "600"))

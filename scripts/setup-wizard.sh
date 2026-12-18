@@ -192,8 +192,8 @@ MODELS_CORP_PORTAL="https://models.corp.redhat.com/portal/"
 MODELS_CORP_DOCS="https://gitlab.cee.redhat.com/models-corp/user-documentation/-/tree/main/maas"
 JIRA_CLOUD_URL="https://redhat.atlassian.net"
 JIRA_TOKEN_URL="https://id.atlassian.com/manage-profile/security/api-tokens"
-OPENAI_MODEL_DEFAULT="ibm-granite/granite-4.1-8b"
-OPENAI_BASE_URL_DEFAULT="https://granite-4-1-8b--apicast-production.apps.int.stc.ai.prod.us-east-1.aws.paas.redhat.com/v1"
+OPENAI_MODEL_DEFAULT="granite-4-1-8b"
+OPENAI_BASE_URL_DEFAULT="https://models.corp.redhat.com/oai/v1"
 
 ask_required() {
   local key="$1" prompt="$2" secret="${3:-}"
@@ -246,14 +246,15 @@ ask_required SIGNATURE_NAME "ServiceNow display name:"
 write_env SIGNATURE_NAME "$SIGNATURE_NAME"
 
 # ── 4. Models.corp ────────────────────────────────────────────────────────
-stage "Models.corp user key"
-say "Paste your User Key. A team key can replace this later in the same USER_KEY field."
+stage "Models.corp MaaS API key"
+say "This is the MAAS_API_KEY from the portal. It is stored as USER_KEY."
+say "Do not use a key from developer.models.corp.redhat.com/admin/applications (old Apicast)."
 say "Docs: $MODELS_CORP_DOCS"
 open_url "$MODELS_CORP_PORTAL"
 step "Sign in if asked."
-step "Copy your User Key."
+step "Create or copy the MaaS API key."
 printf '\n'
-ask_required USER_KEY "Paste the Models.corp User Key:" secret
+ask_required USER_KEY "Paste the MaaS API key:" secret
 write_env USER_KEY "$USER_KEY"
 write_env LLM_PROVIDER openai
 write_env OPENAI_MODEL "$OPENAI_MODEL_DEFAULT"

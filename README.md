@@ -123,12 +123,13 @@ Docs: [Models.corp MaaS](https://gitlab.cee.redhat.com/models-corp/user-document
 Add one of the following blocks to your `.env` file:
 
 ```bash
-# ── Option A: Models.corp ───────────────────────────────────────────────────
-# Portal: https://models.corp.redhat.com/portal/
+# ── Option A: Models.corp MaaS ─────────────────────────────────────────────
+# Portal: https://models.corp.redhat.com/portal/  (MAAS_API_KEY → USER_KEY)
+# Not developer.models.corp.redhat.com/admin/applications
 LLM_PROVIDER=openai
-OPENAI_MODEL=ibm-granite/granite-4.1-8b
-OPENAI_BASE_URL=https://granite-4-1-8b--apicast-production.apps.int.stc.ai.prod.us-east-1.aws.paas.redhat.com/v1
-USER_KEY=<your-models-corp-user-key>
+OPENAI_MODEL=granite-4-1-8b
+OPENAI_BASE_URL=https://models.corp.redhat.com/oai/v1
+USER_KEY=<your-maas-api-key>
 OPENAI_TIMEOUT_SECONDS=600
 OPENAI_MAX_TOKENS=4096
 
@@ -527,9 +528,9 @@ If you encounter "Username not configured":
 For SNOW AI Processor issues:
 
 **Models.corp provider (`LLM_PROVIDER=openai`)**
-1. Connect to the Red Hat VPN, then verify `USER_KEY` in `.env` — portal [models.corp.redhat.com/portal](https://models.corp.redhat.com/portal/) ([MaaS docs](https://gitlab.cee.redhat.com/models-corp/user-documentation/-/tree/main/maas))
+1. Connect to the Red Hat VPN. `USER_KEY` is the MaaS API key from [models.corp.redhat.com/portal](https://models.corp.redhat.com/portal/) ([MaaS docs](https://gitlab.cee.redhat.com/models-corp/user-documentation/-/tree/main/maas)). HTTP 403 against an `apicast` URL means the old 3scale gateway — set `OPENAI_BASE_URL=https://models.corp.redhat.com/oai/v1` and `OPENAI_MODEL=granite-4-1-8b`.
 2. Do not set `OPENAI_API_KEY` in `.env`; use `USER_KEY` instead to avoid collision with a real OpenAI key that may be set in your shell environment
-3. The endpoint uses a self-signed certificate — SSL verification is disabled automatically for this provider
+3. Do not use keys from `developer.models.corp.redhat.com/admin/applications` (Apicast application keys)
 
 **Local Ollama provider (`LLM_PROVIDER=ollama`)**
 1. Verify Ollama is running: `ollama list`
